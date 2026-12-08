@@ -1,0 +1,57 @@
+# Cheatsheet. Edit freely: `cheatsheet edit` or `cheatsheet add "command" -d description -c category`.
+# Format: [Category] on its own line, then commands; the description follows two # characters.
+
+[Files and disk]
+du -sh *  ## size of every item in the current folder
+du -sh * | sort -h  ## same, sorted from smallest to largest
+df -h  ## free space per disk
+ls -lah  ## listing with hidden files and sizes
+cd -  ## back to the previous folder
+
+[System]
+health  ## machine health overview on one screen
+health -b  ## warnings and problems only
+uname -r  ## which kernel is running now
+systemctl --failed  ## services that failed to start
+journalctl -u ssh --since -1h  ## SSH log for the last hour
+sudo ss -tulnp  ## which ports are listening and which program holds them
+sudo apt update && sudo apt upgrade  ## upgrade packages
+sudo reboot  ## reboot
+
+[Tools on the machine]
+repository  ## tool browser: i install, u upgrade, d remove
+repository ls -m  ## tools from the catalogue that are missing
+repository info nuclei  ## details of one tool
+cd ~/tooling_custom/attack_monitor && ./attackmon status  ## attack sensor status
+
+[Project]
+project new client-a -t example.com  ## new project with folders, becomes active
+project list  ## all projects; the arrow marks the active one
+project open  ## tmux session of the active project
+cd "$(project path)"  ## jump to the active project's folder
+
+[Scope]
+scope add example.com '*.example.com' 10.0.0.0/24  ## allowed targets
+scope exclude admin.example.com  ## exclusion inside the scope
+scope check https://example.com  ## is the target in scope
+scope run -- command target  ## runs the command only if the target is in scope, and logs it
+scope log  ## what was run, when and against whom
+
+[Findings]
+findings import scans/*.json scans/*.xml  ## import tool output into the project database
+findings  ## open findings, most severe first
+findings show 3  ## one finding in full
+findings mark confirmed 3 -n "checked by hand"  ## change status, with a note
+findings mark false-positive 4 5  ## false positives
+findings summary  ## counts by severity and status
+findings report -f html  ## report into the report/ folder
+
+[Git]
+git status -sb  ## short status
+git add -A && git commit -m "message"  ## save all changes
+git push  ## send to GitHub
+git -C ~/dotfiles pull  ## pull the latest settings
+
+[tmux]
+tmux ls  ## open sessions
+tmux attach -t name  ## attach to a session

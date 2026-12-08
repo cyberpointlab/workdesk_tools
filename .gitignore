@@ -1,0 +1,9 @@
+# attack_monitor is a separate repository (cyberpointlab/attackmon)
+/attack_monitor/
+.venv/
+__pycache__/
+*.py[oc]
+.pytest_cache/
+build/
+dist/
+*.egg-info

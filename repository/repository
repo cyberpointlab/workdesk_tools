@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Launcher: builds the venv if needed, then runs repository as a regular user
+# (sudo is only asked for by an individual install or removal).
+set -euo pipefail
+DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+PY="$DIR/.venv/bin/python"
+if [[ ! -x "$PY" ]]; then
+  command -v uv >/dev/null || { echo "repository: 'uv' is required (https://docs.astral.sh/uv/)" >&2; exit 1; }
+  (cd "$DIR" && uv sync --frozen --no-dev)
+fi
+exec "$PY" -m repository "$@"

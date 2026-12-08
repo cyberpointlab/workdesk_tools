@@ -1,0 +1,1276 @@
+# Tool catalog for repository.
+#
+# ["Category".name]           name = the command that runs the tool (unless bin says otherwise)
+# description = "…"           required, one line
+# method      = apt | pipx | uv | go | gem | snap | manual
+# package     = "…"           apt package, pipx/uv spec, go module, gem or snap (not for manual)
+# bin         = ["a", "b"]    commands (or full paths) that prove it is installed; [] = check by apt package
+# note        = "…"           warning shown before installing
+# service     = true          installing starts a service or opens a port
+# protected   = true          removal is not offered
+# recommended = true          from the "worth adding" list
+# classic     = true          snap --classic
+# url         = "…"           where the instructions are (for manual)
+
+# ───────────────────────────── Reconnaissance ─────────────────────────────
+["Reconnaissance".subfinder]
+description = "Passive subdomain discovery"
+method = "go"
+package = "github.com/projectdiscovery/subfinder/v2/cmd/subfinder"
+
+["Reconnaissance".amass]
+description = "External attack surface and subdomain mapping"
+method = "manual"
+url = "https://github.com/owasp-amass/amass"
+
+["Reconnaissance".dnsx]
+description = "Fast DNS resolution for lists of domains"
+method = "go"
+package = "github.com/projectdiscovery/dnsx/cmd/dnsx"
+
+["Reconnaissance".massdns]
+description = "Bulk DNS resolution"
+method = "manual"
+url = "https://github.com/blechschmidt/massdns"
+
+["Reconnaissance".puredns]
+description = "Subdomain resolution and brute-forcing with wildcard filtering"
+method = "go"
+package = "github.com/d3mondev/puredns/v2"
+
+["Reconnaissance".shuffledns]
+description = "massdns wrapper for subdomain brute-forcing"
+method = "go"
+package = "github.com/projectdiscovery/shuffledns/cmd/shuffledns"
+recommended = true
+
+["Reconnaissance".dnsenum]
+description = "DNS enumeration of a single domain"
+method = "apt"
+package = "dnsenum"
+
+["Reconnaissance".dnsrecon]
+description = "DNS enumeration: records, zone transfer, brute-forcing"
+method = "apt"
+package = "dnsrecon"
+recommended = true
+
+["Reconnaissance".fierce]
+description = "Finds non-contiguous IP ranges via DNS"
+method = "apt"
+package = "fierce"
+
+["Reconnaissance".asnmap]
+description = "An organisation's network ranges by ASN"
+method = "go"
+package = "github.com/projectdiscovery/asnmap/cmd/asnmap"
+
+["Reconnaissance".cdncheck]
+description = "Detects whether an address sits behind a CDN or WAF"
+method = "go"
+package = "github.com/projectdiscovery/cdncheck/cmd/cdncheck"
+
+["Reconnaissance".mapcidr]
+description = "CIDR range calculation and splitting"
+method = "go"
+package = "github.com/projectdiscovery/mapcidr/cmd/mapcidr"
+recommended = true
+
+["Reconnaissance".theHarvester]
+description = "Collects email addresses, names and hosts from public sources"
+method = "uv"
+package = "git+https://github.com/laramies/theHarvester"
+
+["Reconnaissance".gau]
+description = "Historical URLs of a domain from public archives"
+method = "go"
+package = "github.com/lc/gau/v2/cmd/gau"
+
+["Reconnaissance".waybackurls]
+description = "URLs of a domain from the Wayback Machine"
+method = "go"
+package = "github.com/tomnomnom/waybackurls"
+
+["Reconnaissance".gowitness]
+description = "Screenshots of web targets"
+method = "go"
+package = "github.com/sensepost/gowitness"
+
+["Reconnaissance".subzy]
+description = "Checks for abandoned subdomains open to takeover"
+method = "go"
+package = "github.com/PentestPad/subzy"
+
+["Reconnaissance".checkdmarc]
+description = "Checks a domain's SPF and DMARC records"
+method = "pipx"
+package = "checkdmarc"
+
+["Reconnaissance".autorecon]
+description = "Automated service reconnaissance across multiple hosts"
+method = "pipx"
+package = "git+https://github.com/Tib3rius/AutoRecon"
+
+["Reconnaissance".whois]
+description = "Registration data for domains and IP ranges"
+method = "apt"
+package = "whois"
+
+["Reconnaissance".exiftool]
+description = "Metadata from files and images"
+method = "apt"
+package = "libimage-exiftool-perl"
+
+# ───────────────────────────── Web ─────────────────────────────
+["Web".nuclei]
+description = "Template-based checks for known vulnerabilities and misconfigurations"
+method = "go"
+package = "github.com/projectdiscovery/nuclei/v3/cmd/nuclei"
+
+["Web".httpx]
+description = "Which hosts have a live web server; status, title, technology"
+method = "go"
+package = "github.com/projectdiscovery/httpx/cmd/httpx"
+
+["Web".katana]
+description = "Crawler: links, JavaScript, parameters"
+method = "go"
+package = "github.com/projectdiscovery/katana/cmd/katana"
+
+["Web".ffuf]
+description = "Fast brute-forcing of directories, files and parameters"
+method = "apt"
+package = "ffuf"
+
+["Web".feroxbuster]
+description = "Recursive directory and file brute-forcing"
+method = "manual"
+url = "https://github.com/epi052/feroxbuster"
+
+["Web".gobuster]
+description = "Brute-forcing of directories, subdomains and virtual hosts"
+method = "apt"
+package = "gobuster"
+
+["Web".dirsearch]
+description = "Web path brute-forcing"
+method = "pipx"
+package = "dirsearch"
+
+["Web".dirb]
+description = "Classic web path brute-forcing"
+method = "apt"
+package = "dirb"
+
+["Web".nikto]
+description = "General web server scan: old files, dangerous settings"
+method = "manual"
+url = "https://github.com/sullo/nikto"
+note = "Installed from source in /opt/nikto."
+
+["Web".whatweb]
+description = "Fingerprints a website's technologies and versions"
+method = "manual"
+url = "https://github.com/urbanadventurer/WhatWeb"
+note = "The Ubuntu 26.04 package is broken; the version in /opt/whatweb is used."
+
+["Web".wafw00f]
+description = "Detects the WAF in front of a site"
+method = "pipx"
+package = "wafw00f"
+
+["Web".wpscan]
+description = "WordPress scanner: plugins, themes, users"
+method = "gem"
+package = "wpscan"
+
+["Web".sqlmap]
+description = "Detects and confirms SQL injection"
+method = "pipx"
+package = "sqlmap"
+
+["Web".dalfox]
+description = "XSS scanner"
+method = "manual"
+url = "https://github.com/hahwul/dalfox"
+
+["Web".commix]
+description = "Command injection testing"
+method = "manual"
+url = "https://github.com/commixproject/commix"
+
+["Web".arjun]
+description = "Discovers hidden HTTP parameters"
+method = "pipx"
+package = "arjun"
+
+["Web".paramspider]
+description = "Parameters from archived URLs"
+method = "pipx"
+package = "git+https://github.com/devanshbatham/ParamSpider"
+
+["Web".jwt_tool]
+description = "JWT analysis and testing"
+method = "manual"
+url = "https://github.com/ticarpi/jwt_tool"
+
+["Web".interactsh-client]
+description = "Client for checking out-of-band (OOB) interactions"
+method = "go"
+package = "github.com/projectdiscovery/interactsh/cmd/interactsh-client"
+
+["Web".testssl]
+description = "Full check of a server's TLS configuration"
+method = "apt"
+package = "testssl.sh"
+
+["Web".sslscan]
+description = "Quick check of TLS protocols and ciphers"
+method = "apt"
+package = "sslscan"
+
+["Web".sslyze]
+description = "TLS configuration analysis, script-friendly"
+method = "pipx"
+package = "sslyze"
+recommended = true
+
+["Web".tlsx]
+description = "Certificate data for many hosts at once"
+method = "go"
+package = "github.com/projectdiscovery/tlsx/cmd/tlsx"
+
+["Web".wfuzz]
+description = "Web request fuzzer"
+method = "apt"
+package = "wfuzz"
+recommended = true
+
+["Web".wapiti]
+description = "Web application scanner with crawling"
+method = "apt"
+package = "wapiti"
+recommended = true
+
+["Web".zaproxy]
+description = "OWASP ZAP: proxy and active web application scanner"
+method = "snap"
+package = "zaproxy"
+classic = true
+recommended = true
+note = "The only major web tool missing; covers testing behind a login."
+
+["Web".hakrawler]
+description = "Simple fast crawler"
+method = "go"
+package = "github.com/hakluke/hakrawler"
+recommended = true
+
+["Web".kiterunner]
+description = "Discovers API paths from known routes"
+method = "manual"
+url = "https://github.com/assetnote/kiterunner"
+bin = ["kr", "kiterunner"]
+recommended = true
+
+["Web".graphw00f]
+description = "GraphQL server fingerprinting"
+method = "manual"
+url = "https://github.com/dolevf/graphw00f"
+recommended = true
+
+["Web".chromium]
+description = "Browser for tools that run headless (gowitness, katana, nuclei)"
+method = "snap"
+package = "chromium"
+note = "Pulls in the cups snap (printing), which opens port 631; after installing: sudo snap stop --disable cups."
+
+# ───────────────────────────── Network and ports ─────────────────────────────
+["Network and ports".nmap]
+description = "Port, service and version scanning"
+method = "apt"
+package = "nmap"
+
+["Network and ports".masscan]
+description = "Very fast port scanning of large ranges"
+method = "apt"
+package = "masscan"
+
+["Network and ports".naabu]
+description = "Fast port scanning, chains easily with httpx and nuclei"
+method = "go"
+package = "github.com/projectdiscovery/naabu/v2/cmd/naabu"
+note = "Building it requires the libpcap-dev package."
+
+["Network and ports".rustscan]
+description = "Fast open port discovery, then hands off to nmap"
+method = "manual"
+url = "https://github.com/bee-san/RustScan"
+
+["Network and ports".zmap]
+description = "Single-port scanning of very large ranges"
+method = "apt"
+package = "zmap"
+recommended = true
+
+["Network and ports".ssh-audit]
+description = "SSH server audit: algorithms and known weaknesses"
+method = "pipx"
+package = "ssh-audit"
+
+["Network and ports".smbclient]
+description = "Client for SMB shares (and rpcclient)"
+method = "apt"
+package = "smbclient"
+
+["Network and ports".smbmap]
+description = "SMB share and permission enumeration"
+method = "apt"
+package = "smbmap"
+
+["Network and ports".enum4linux-ng]
+description = "Enumeration of Windows and Samba hosts"
+method = "pipx"
+package = "git+https://github.com/cddmp/enum4linux-ng"
+
+["Network and ports".snmpwalk]
+description = "Walks the SNMP tree"
+method = "apt"
+package = "snmp"
+
+["Network and ports".onesixtyone]
+description = "SNMP community string brute-forcing"
+method = "apt"
+package = "onesixtyone"
+
+["Network and ports".ike-scan]
+description = "Discovery and fingerprinting of IPsec VPN servers"
+method = "apt"
+package = "ike-scan"
+
+["Network and ports".showmount]
+description = "Lists NFS exports (and rpcinfo)"
+method = "apt"
+package = "nfs-common"
+note = "Pulls in rpcbind, which opens port 111; after installing: sudo systemctl disable --now rpcbind.service rpcbind.socket."
+service = true
+
+["Network and ports".nbtscan]
+description = "Scans the network for NetBIOS names"
+method = "apt"
+package = "nbtscan"
+
+["Network and ports".arp-scan]
+description = "Host discovery on the local network via ARP"
+method = "apt"
+package = "arp-scan"
+
+["Network and ports".netdiscover]
+description = "Passive and active host discovery on the local network"
+method = "apt"
+package = "netdiscover"
+
+["Network and ports".hping3]
+description = "Sends hand-crafted TCP/IP packets"
+method = "apt"
+package = "hping3"
+
+["Network and ports".scapy]
+description = "Python library and shell for packet manipulation"
+method = "apt"
+package = "python3-scapy"
+bin = []
+recommended = true
+
+["Network and ports".sipvicious]
+description = "SIP (VoIP) system auditing"
+method = "apt"
+package = "sipvicious"
+bin = []
+recommended = true
+
+# ───────────────────────────── Passwords ─────────────────────────────
+["Passwords".hydra]
+description = "Password testing against network services"
+method = "apt"
+package = "hydra"
+
+["Passwords".medusa]
+description = "Parallel password testing against network services"
+method = "apt"
+package = "medusa"
+
+["Passwords".john]
+description = "John the Ripper: hash cracking"
+method = "apt"
+package = "john"
+
+["Passwords".hashcat]
+description = "Hash cracking with GPU support"
+method = "apt"
+package = "hashcat"
+
+["Passwords".hash-identifier]
+description = "Hash type identification"
+method = "manual"
+url = "https://github.com/blackploit/hash-identifier"
+
+["Passwords".hashid]
+description = "Hash type identification, with hashcat and john modes"
+method = "apt"
+package = "hashid"
+recommended = true
+
+["Passwords".cewl]
+description = "Wordlist from a website's content"
+method = "apt"
+package = "cewl"
+
+["Passwords".crunch]
+description = "Pattern-based wordlist generation"
+method = "apt"
+package = "crunch"
+recommended = true
+
+["Passwords".seclists]
+description = "Wordlist collection in /usr/share/seclists"
+method = "manual"
+url = "https://github.com/danielmiessler/SecLists"
+bin = ["/usr/share/seclists"]
+note = "Not a package; the /usr/share/seclists directory was set up manually."
+
+# ───────────────────────────── Active Directory ─────────────────────────────
+["Active Directory".nxc]
+description = "NetExec: testing and enumeration of Windows networks"
+method = "pipx"
+package = "git+https://github.com/Pennyw0rth/NetExec"
+bin = ["nxc", "netexec"]
+
+["Active Directory"."secretsdump.py"]
+description = "Impacket: collection of scripts for Windows protocols"
+method = "pipx"
+package = "impacket"
+
+["Active Directory".certipy]
+description = "AD Certificate Services (AD CS) auditing"
+method = "pipx"
+package = "certipy-ad"
+
+["Active Directory".bloodhound-python]
+description = "Data collector for BloodHound"
+method = "pipx"
+package = "bloodhound"
+
+["Active Directory".kerbrute]
+description = "Username and password testing via Kerberos"
+method = "go"
+package = "github.com/ropnop/kerbrute"
+
+["Active Directory".ldapsearch]
+description = "LDAP queries"
+method = "apt"
+package = "ldap-utils"
+
+["Active Directory".ldapdomaindump]
+description = "Domain data export via LDAP"
+method = "apt"
+package = "python3-ldapdomaindump"
+
+["Active Directory".evil-winrm]
+description = "Shell over WinRM"
+method = "gem"
+package = "evil-winrm"
+
+["Active Directory".responder]
+description = "Answers LLMNR/NBT-NS/mDNS queries on the local network"
+method = "pipx"
+package = "git+https://github.com/lgandx/Responder"
+
+["Active Directory".mitm6]
+description = "Tests IPv6 DNS takeover in Windows networks"
+method = "pipx"
+package = "mitm6"
+
+["Active Directory".coercer]
+description = "Tests coerced authentication of Windows servers"
+method = "pipx"
+package = "coercer"
+
+["Active Directory".bloodyAD]
+description = "Modifies and queries AD objects via LDAP"
+method = "pipx"
+package = "bloodyAD"
+recommended = true
+
+["Active Directory".bloodhound-ce]
+description = "BloodHound CE: interface for AD path analysis"
+method = "manual"
+url = "https://github.com/SpecterOps/BloodHound"
+bin = ["bloodhound-cli"]
+recommended = true
+note = "Runs in Docker; the bloodhound-python collector is already installed."
+
+# ───────────────────────────── Exploitation ─────────────────────────────
+["Exploitation".msfconsole]
+description = "Metasploit Framework"
+method = "apt"
+package = "metasploit-framework"
+note = "Comes from the Rapid7 repository (metasploit-framework.sources)."
+
+["Exploitation".searchsploit]
+description = "Searches a local copy of Exploit-DB"
+method = "manual"
+url = "https://gitlab.com/exploit-database/exploitdb"
+
+["Exploitation".chisel]
+description = "TCP/UDP tunnel over HTTP"
+method = "go"
+package = "github.com/jpillora/chisel"
+
+["Exploitation".ligolo-proxy]
+description = "Tunnelling into an internal network over a TUN interface"
+method = "manual"
+url = "https://github.com/nicocha30/ligolo-ng"
+
+["Exploitation".proxychains4]
+description = "Routes a command's traffic through a proxy chain"
+method = "apt"
+package = "proxychains4"
+
+["Exploitation".linpeas]
+description = "PEASS-ng: checks for privilege escalation paths"
+method = "manual"
+url = "https://github.com/peass-ng/PEASS-ng"
+bin = ["/opt/PEASS-ng", "linpeas.sh"]
+note = "Located in /opt/PEASS-ng, with no command on the PATH."
+
+["Exploitation".pspy]
+description = "Process monitoring without root"
+method = "manual"
+url = "https://github.com/DominicBreuker/pspy"
+bin = ["pspy64", "pspy"]
+recommended = true
+
+["Exploitation".pwncat-cs]
+description = "Reverse shell handler"
+method = "pipx"
+package = "pwncat-cs"
+recommended = true
+note = "May not work on Python 3.14; if the install fails, try --python 3.12."
+
+["Exploitation".sliver]
+description = "Open-source C2 framework"
+method = "manual"
+url = "https://github.com/BishopFox/sliver"
+bin = ["sliver-client", "sliver"]
+recommended = true
+
+# ───────────────────────────── Cloud and containers ─────────────────────────────
+["Cloud and containers".prowler]
+description = "Security assessment of AWS, Azure and GCP environments"
+method = "pipx"
+package = "prowler"
+note = "Does not work on Python 3.14; installed on 3.12 (pipx install prowler --python <3.12>)."
+
+["Cloud and containers".scout]
+description = "ScoutSuite: cloud account configuration review"
+method = "pipx"
+package = "scoutsuite"
+
+["Cloud and containers".az]
+description = "Azure CLI"
+method = "pipx"
+package = "azure-cli"
+recommended = true
+note = "Also needed for taking disk snapshots of this VM from the command line."
+
+["Cloud and containers".roadrecon]
+description = "ROADtools: Entra ID exploration"
+method = "pipx"
+package = "roadrecon"
+recommended = true
+
+["Cloud and containers".azurehound]
+description = "Azure data collector for BloodHound"
+method = "manual"
+url = "https://github.com/SpecterOps/AzureHound"
+recommended = true
+
+["Cloud and containers".cloudfox]
+description = "Attack surface overview of a cloud environment"
+method = "go"
+package = "github.com/BishopFox/cloudfox"
+recommended = true
+
+["Cloud and containers".steampipe]
+description = "SQL queries over cloud resources"
+method = "manual"
+url = "https://steampipe.io/downloads"
+recommended = true
+
+["Cloud and containers".pacu]
+description = "AWS testing framework"
+method = "pipx"
+package = "pacu"
+recommended = true
+
+["Cloud and containers".trivy]
+description = "Vulnerabilities in container images, filesystems and IaC"
+method = "manual"
+url = "https://github.com/aquasecurity/trivy"
+note = "Installed from a .deb file, without a repository."
+
+["Cloud and containers".kube-bench]
+description = "Checks Kubernetes against CIS benchmarks"
+method = "manual"
+url = "https://github.com/aquasecurity/kube-bench"
+note = "Installed from a .deb file, without a repository."
+
+["Cloud and containers".kube-hunter]
+description = "Hunts for weaknesses in Kubernetes clusters"
+method = "pipx"
+package = "kube-hunter"
+
+["Cloud and containers".kubectl]
+description = "Kubernetes client"
+method = "snap"
+package = "kubectl"
+classic = true
+recommended = true
+
+["Cloud and containers".kubescape]
+description = "Security scan of Kubernetes clusters and manifests"
+method = "manual"
+url = "https://github.com/kubescape/kubescape"
+recommended = true
+
+["Cloud and containers".checkov]
+description = "Static IaC checks (Terraform, Kubernetes, Dockerfile)"
+method = "pipx"
+package = "checkov"
+recommended = true
+
+["Cloud and containers".hadolint]
+description = "Dockerfile linter"
+method = "manual"
+url = "https://github.com/hadolint/hadolint"
+recommended = true
+
+["Cloud and containers".dockle]
+description = "Checks container images against best practices"
+method = "manual"
+url = "https://github.com/goodwithtech/dockle"
+recommended = true
+
+["Cloud and containers".docker]
+description = "Docker Engine and CLI"
+method = "apt"
+package = "docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"
+protected = true
+service = true
+note = "Comes from Docker's repository (docker.sources)."
+
+# ───────────────────────────── Code and secrets ─────────────────────────────
+["Code and secrets".gitleaks]
+description = "Finds secrets in git repositories"
+method = "go"
+package = "github.com/zricethezav/gitleaks/v8"
+
+["Code and secrets".trufflehog]
+description = "Finds secrets and verifies they are valid"
+method = "manual"
+url = "https://github.com/trufflesecurity/trufflehog"
+
+["Code and secrets".semgrep]
+description = "Rule-based static code analysis (SAST)"
+method = "pipx"
+package = "semgrep"
+recommended = true
+
+["Code and secrets".bandit]
+description = "Static analysis of Python code"
+method = "apt"
+package = "bandit"
+recommended = true
+
+["Code and secrets".grype]
+description = "Vulnerabilities in dependencies and images"
+method = "manual"
+url = "https://github.com/anchore/grype"
+recommended = true
+
+["Code and secrets".syft]
+description = "SBOM generation"
+method = "manual"
+url = "https://github.com/anchore/syft"
+recommended = true
+
+["Code and secrets".osv-scanner]
+description = "Vulnerabilities in dependencies per the OSV database"
+method = "go"
+package = "github.com/google/osv-scanner/v2/cmd/osv-scanner"
+recommended = true
+
+["Code and secrets".shellcheck]
+description = "Shell script linter"
+method = "apt"
+package = "shellcheck"
+recommended = true
+
+# ───────────────────────────── Traffic and interception ─────────────────────────────
+["Traffic and interception".mitmproxy]
+description = "Intercepts and modifies HTTP(S) traffic"
+method = "pipx"
+package = "mitmproxy"
+
+["Traffic and interception".tcpdump]
+description = "Network traffic capture"
+method = "apt"
+package = "tcpdump"
+
+["Traffic and interception".tshark]
+description = "Wireshark on the command line"
+method = "apt"
+package = "tshark"
+
+["Traffic and interception".ngrep]
+description = "Text search in network traffic"
+method = "apt"
+package = "ngrep"
+
+["Traffic and interception".bettercap]
+description = "Framework for local network analysis and interception"
+method = "apt"
+package = "bettercap"
+recommended = true
+
+["Traffic and interception".sslsplit]
+description = "Intercepts TLS connections for analysis"
+method = "apt"
+package = "sslsplit"
+recommended = true
+
+# ───────────────────────────── Host audit ─────────────────────────────
+["Host audit".lynis]
+description = "Security audit and hardening advice for a Linux host"
+method = "apt"
+package = "lynis"
+recommended = true
+
+["Host audit".auditctl]
+description = "auditd: logs system calls and file access"
+method = "apt"
+package = "auditd"
+service = true
+recommended = true
+
+["Host audit".aide]
+description = "File integrity checking"
+method = "apt"
+package = "aide"
+recommended = true
+
+["Host audit".rkhunter]
+description = "Looks for rootkits and suspicious changes"
+method = "apt"
+package = "rkhunter"
+recommended = true
+
+["Host audit".chkrootkit]
+description = "Looks for known rootkits"
+method = "apt"
+package = "chkrootkit"
+recommended = true
+
+["Host audit".debsecan]
+description = "Known vulnerabilities in installed packages"
+method = "apt"
+package = "debsecan"
+recommended = true
+
+["Host audit".osqueryi]
+description = "osquery: SQL queries over operating system state"
+method = "manual"
+url = "https://osquery.io/downloads"
+recommended = true
+
+["Host audit".docker-bench-security]
+description = "Checks a Docker host against CIS benchmarks"
+method = "manual"
+url = "https://github.com/docker/docker-bench-security"
+bin = ["/opt/docker-bench-security", "docker-bench-security.sh"]
+note = "Located in /opt/docker-bench-security, with no command on the PATH."
+
+["Host audit".checksec]
+description = "Protections enabled in a binary"
+method = "apt"
+package = "checksec"
+
+["Host audit".openvas]
+description = "Greenbone/OpenVAS: authenticated vulnerability scanner"
+method = "manual"
+url = "https://greenbone.github.io/docs/latest/22.4/container/"
+bin = ["gvm-cli", "gvm-start"]
+recommended = true
+note = "Runs in Docker; works on 2 cores, but slowly."
+
+# ───────────────────────────── Detection ─────────────────────────────
+["Detection".suricata]
+description = "IDS: signature-based alerts on network traffic"
+method = "apt"
+package = "suricata"
+service = true
+recommended = true
+
+["Detection".zeek]
+description = "Per-protocol logs of network connections"
+method = "manual"
+url = "https://docs.zeek.org/en/current/install.html"
+recommended = true
+
+["Detection".yara]
+description = "Rule-based pattern matching in files and memory"
+method = "apt"
+package = "yara"
+recommended = true
+
+["Detection".clamscan]
+description = "ClamAV: antivirus scanner"
+method = "apt"
+package = "clamav"
+recommended = true
+
+["Detection".fail2ban-client]
+description = "fail2ban: bans addresses after failed logins"
+method = "apt"
+package = "fail2ban"
+service = true
+recommended = true
+note = "attackmon already blocks via nftables; do not let both manage the same rules."
+
+["Detection".ufw]
+description = "Simple firewall front end"
+method = "apt"
+package = "ufw"
+recommended = true
+note = "Allow SSH before enabling it (ufw allow 22/tcp), or you lose access."
+
+# ───────────────────────────── Reversing and forensics ─────────────────────────────
+["Reversing and forensics".ghidra]
+description = "Decompiler and reverse engineering framework"
+method = "manual"
+url = "https://github.com/NationalSecurityAgency/ghidra"
+
+["Reversing and forensics".r2]
+description = "radare2: binary analysis"
+method = "apt"
+package = "radare2"
+
+["Reversing and forensics".gdb]
+description = "GNU debugger"
+method = "apt"
+package = "gdb"
+
+["Reversing and forensics".pwndbg]
+description = "gdb plugin for binary analysis"
+method = "manual"
+url = "https://github.com/pwndbg/pwndbg"
+recommended = true
+
+["Reversing and forensics".strace]
+description = "Traces a process's system calls"
+method = "apt"
+package = "strace"
+recommended = true
+
+["Reversing and forensics".ltrace]
+description = "Traces library calls"
+method = "apt"
+package = "ltrace"
+recommended = true
+
+["Reversing and forensics".binwalk]
+description = "Firmware analysis and extraction"
+method = "apt"
+package = "binwalk"
+
+["Reversing and forensics".vol]
+description = "Volatility 3: memory image analysis"
+method = "pipx"
+package = "volatility3"
+
+["Reversing and forensics".ropper]
+description = "Finds ROP gadgets in binaries"
+method = "pipx"
+package = "ropper"
+recommended = true
+
+["Reversing and forensics".apktool]
+description = "Unpacks and repacks Android apps"
+method = "apt"
+package = "apktool"
+recommended = true
+
+["Reversing and forensics".jadx]
+description = "Decompiler for Android apps"
+method = "manual"
+url = "https://github.com/skylot/jadx"
+recommended = true
+
+["Reversing and forensics".adb]
+description = "Android Debug Bridge"
+method = "apt"
+package = "adb"
+recommended = true
+
+["Reversing and forensics".frida]
+description = "Dynamic application instrumentation"
+method = "pipx"
+package = "frida-tools"
+recommended = true
+
+["Reversing and forensics".objection]
+description = "Mobile app exploration with Frida"
+method = "pipx"
+package = "objection"
+recommended = true
+
+# ───────────────────────────── Databases and clients ─────────────────────────────
+["Databases and clients".redis-cli]
+description = "Redis client"
+method = "apt"
+package = "redis-tools"
+
+["Databases and clients".psql]
+description = "PostgreSQL client"
+method = "apt"
+package = "postgresql-client"
+recommended = true
+
+["Databases and clients".mariadb]
+description = "MariaDB/MySQL client"
+method = "apt"
+package = "mariadb-client"
+bin = ["mariadb", "mysql"]
+recommended = true
+
+["Databases and clients".mongosh]
+description = "MongoDB shell"
+method = "manual"
+url = "https://www.mongodb.com/docs/mongodb-shell/install/"
+recommended = true
+
+["Databases and clients".sqlcmd]
+description = "Microsoft SQL Server client"
+method = "manual"
+url = "https://learn.microsoft.com/sql/tools/sqlcmd/sqlcmd-utility"
+recommended = true
+
+["Databases and clients".odat]
+description = "Oracle database auditing"
+method = "manual"
+url = "https://github.com/quentinhardy/odat"
+recommended = true
+
+["Databases and clients".telnet]
+description = "Telnet client"
+method = "apt"
+package = "telnet"
+
+["Databases and clients".ftp]
+description = "FTP client"
+method = "apt"
+package = "ftp"
+
+["Databases and clients".tftp]
+description = "TFTP client"
+method = "apt"
+package = "tftp-hpa"
+
+# ───────────────────────────── VPN and tunnels ─────────────────────────────
+["VPN and tunnels".openvpn]
+description = "OpenVPN client"
+method = "apt"
+package = "openvpn"
+recommended = true
+
+["VPN and tunnels".wg]
+description = "WireGuard tools"
+method = "apt"
+package = "wireguard-tools"
+recommended = true
+
+["VPN and tunnels".tor]
+description = "Tor client"
+method = "apt"
+package = "tor"
+service = true
+recommended = true
+
+["VPN and tunnels".socat]
+description = "Relay between two endpoints (ports, files, processes)"
+method = "apt"
+package = "socat"
+
+["VPN and tunnels".ncat]
+description = "Netcat from the nmap project, with TLS"
+method = "apt"
+package = "ncat"
+
+["VPN and tunnels".nc]
+description = "Netcat (OpenBSD variant)"
+method = "apt"
+package = "netcat-openbsd"
+
+["VPN and tunnels"."nc.traditional"]
+description = "Netcat (traditional variant)"
+method = "apt"
+package = "netcat-traditional"
+
+# ───────────────────────────── Network basics ─────────────────────────────
+["Network basics".ping]
+description = "Host reachability check"
+method = "apt"
+package = "iputils-ping"
+
+["Network basics".fping]
+description = "Ping for many hosts at once"
+method = "apt"
+package = "fping"
+
+["Network basics".arping]
+description = "Ping via ARP on the local network"
+method = "apt"
+package = "iputils-arping"
+
+["Network basics".traceroute]
+description = "Packet route to a target"
+method = "apt"
+package = "traceroute"
+
+["Network basics".tracepath]
+description = "Route to a target and MTU, without root"
+method = "apt"
+package = "iputils-tracepath"
+
+["Network basics".tcptraceroute]
+description = "Traceroute over TCP"
+method = "apt"
+package = "tcptraceroute"
+
+["Network basics".mtr]
+description = "Traceroute and ping in one, live"
+method = "apt"
+package = "mtr-tiny"
+
+["Network basics".netstat]
+description = "net-tools: netstat, ifconfig, route, arp"
+method = "apt"
+package = "net-tools"
+
+["Network basics".dig]
+description = "DNS queries (and nslookup, host)"
+method = "apt"
+package = "bind9-dnsutils"
+
+["Network basics".dnstracer]
+description = "Traces the DNS delegation chain"
+method = "apt"
+package = "dnstracer"
+
+["Network basics".iftop]
+description = "Traffic per connection, live"
+method = "apt"
+package = "iftop"
+
+["Network basics".nethogs]
+description = "Traffic per process, live"
+method = "apt"
+package = "nethogs"
+
+["Network basics".bmon]
+description = "Traffic per interface, with a graph"
+method = "apt"
+package = "bmon"
+
+["Network basics".nload]
+description = "Inbound and outbound traffic of an interface"
+method = "apt"
+package = "nload"
+
+["Network basics".iptraf-ng]
+description = "Traffic statistics by connection and protocol"
+method = "apt"
+package = "iptraf-ng"
+
+["Network basics".iperf3]
+description = "Throughput measurement between two hosts"
+method = "apt"
+package = "iperf3"
+
+["Network basics".speedtest-cli]
+description = "Internet connection speed test"
+method = "apt"
+package = "speedtest-cli"
+
+["Network basics".ipcalc]
+description = "Subnet calculator"
+method = "apt"
+package = "ipcalc"
+
+["Network basics".sipcalc]
+description = "Subnet calculator, including IPv6"
+method = "apt"
+package = "sipcalc"
+
+["Network basics".lsof]
+description = "Which process holds a file or port"
+method = "apt"
+package = "lsof"
+
+["Network basics".rsync]
+description = "File synchronisation"
+method = "apt"
+package = "rsync"
+
+["Network basics".lynx]
+description = "Terminal web browser"
+method = "apt"
+package = "lynx"
+
+["Network basics".w3m]
+description = "Terminal web browser, with tables"
+method = "apt"
+package = "w3m"
+
+# ───────────────────────────── Everyday use ─────────────────────────────
+["Everyday use".git]
+description = "Version control"
+method = "apt"
+package = "git"
+protected = true
+
+["Everyday use".gh]
+description = "GitHub on the command line"
+method = "apt"
+package = "gh"
+recommended = true
+
+["Everyday use".curl]
+description = "HTTP client"
+method = "apt"
+package = "curl"
+protected = true
+
+["Everyday use".jq]
+description = "JSON processing"
+method = "apt"
+package = "jq"
+
+["Everyday use".tmux]
+description = "Terminal multiplexer"
+method = "apt"
+package = "tmux"
+protected = true
+
+["Everyday use".zsh]
+description = "Shell"
+method = "apt"
+package = "zsh"
+protected = true
+
+["Everyday use".vim]
+description = "Text editor"
+method = "apt"
+package = "vim"
+protected = true
+
+["Everyday use".htop]
+description = "Process viewer"
+method = "apt"
+package = "htop"
+
+["Everyday use".btop]
+description = "Process, disk and network monitor"
+method = "apt"
+package = "btop"
+
+["Everyday use".ncdu]
+description = "Interactive disk usage viewer"
+method = "apt"
+package = "ncdu"
+
+["Everyday use".tree]
+description = "Prints directory structure"
+method = "apt"
+package = "tree"
+recommended = true
+
+["Everyday use".fzf]
+description = "Fuzzy search of lists and history"
+method = "apt"
+package = "fzf"
+recommended = true
+
+["Everyday use".fdfind]
+description = "fd: faster, simpler file search"
+method = "apt"
+package = "fd-find"
+bin = ["fdfind", "fd"]
+recommended = true
+
+["Everyday use".bat]
+description = "cat with colours and line numbers"
+method = "apt"
+package = "bat"
+bin = ["bat", "batcat"]
+recommended = true
+
+["Everyday use".rg]
+description = "ripgrep: fast text search in files"
+method = "apt"
+package = "ripgrep"
+recommended = true
+
+["Everyday use".7z]
+description = "7z, zip, rar and other archives"
+method = "apt"
+package = "7zip"
+
+["Everyday use".unzip]
+description = "Extracts zip archives"
+method = "apt"
+package = "unzip"
+
+["Everyday use".pipx]
+description = "Installs Python tools into separate environments"
+method = "apt"
+package = "pipx"
+protected = true
+
+["Everyday use".uv]
+description = "Fast Python environment and package manager"
+method = "pipx"
+package = "uv"
+protected = true
+
+["Everyday use".go]
+description = "Go compiler (needed for tools with the go method)"
+method = "apt"
+package = "golang-go"
+
+["Everyday use".node]
+description = "Node.js"
+method = "apt"
+package = "nodejs"
+
+["Everyday use".ruby]
+description = "Ruby (needed for wpscan and evil-winrm)"
+method = "apt"
+package = "ruby"
+
+["Everyday use".ansible]
+description = "Configuration automation"
+method = "apt"
+package = "ansible"
+recommended = true
