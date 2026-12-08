@@ -1,0 +1,700 @@
+"""workdesk: full-screen dashboard over project, scope, findings, health and cheatsheet."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+for _tool in ("common", "project", "scope", "findings", "health", "cheatsheet"):
+    sys.path.insert(0, str(ROOT / _tool))
+
+import cheatsheet as cs  # noqa: E402
+import findings as fd  # noqa: E402
+import health as hl  # noqa: E402
+import project as pj  # noqa: E402
+import scope as sc  # noqa: E402
+from rich.text import Text  # noqa: E402
+from textual import events, work  # noqa: E402
+from textual.app import App, ComposeResult  # noqa: E402
+from textual.containers import Horizontal, Vertical, VerticalScroll  # noqa: E402
+from textual.screen import ModalScreen  # noqa: E402
+from textual.widgets import DataTable, Input, Label, Static, TabbedContent, TabPane  # noqa: E402
+from workdesk import active_name, projects_dir  # noqa: E402
+
+GREEN, YELLOW, RED, GREY, TEXT, TEAL = "#69f0ae", "#ffd54f", "#ff5252", "#607d8b", "#cfd8dc", "#4db6ac"
+TABS = ("projects", "scope", "findings", "health", "cheatsheet")
+SEVERITY_STYLE = {"critical": "bold #e040fb", "high": f"bold {RED}", "medium": YELLOW, "low": TEAL, "info": GREY}
+LEVEL_STYLE = {hl.OK: ("✓", GREEN), hl.INFO: ("·", GREY), hl.WARN: ("!", f"bold {YELLOW}"),
+               hl.PROBLEM: ("✗", f"bold {RED}")}
+FINDING_FILTERS = ("open", "all", "new", "confirmed")
+STATUS_KEYS = {"n": "new", "c": "confirmed", "p": "false-positive", "x": "fixed", "k": "accepted"}
+KEYS = {
+    "projects": (("Enter", "make active"), ("n", "new project")),
+    "scope": (("a", "add"), ("x", "exclude"), ("d", "delete entry"), ("c", "check a target")),
+    "findings": (("f", "filter"), ("/", "search"), ("c", "confirmed"), ("p", "false positive"), ("x", "fixed"),
+                 ("k", "accepted"), ("n", "new"), ("[ ]", "severity"), ("e", "note"), ("i", "import"),
+                 ("w", "write report")),
+    "health": (("r", "refresh"),),
+    "cheatsheet": (("/", "search"), ("Enter", "exit and print"), ("y", "copy"), ("a", "add"), ("d", "delete")),
+}
+HELP = f"""[b {GREEN}]WORKDESK[/]
+One screen over the workdesk tools. Everything here can also be done with the commands
+[b]project[/], [b]scope[/], [b]findings[/], [b]health[/] and [b]cheatsheet[/].
+
+[b {GREEN}]EVERYWHERE[/]
+  1-5  switch tab        Tab  move between panes      r  reload
+  ?    this help         q    quit
+
+[b {GREEN}]TABS[/]
+  [b]Projects[/]     Enter makes a project active; Scope and Findings always show the active one.
+  [b]Scope[/]        Allowed targets and exclusions of the active project, and the log of
+               commands run through `scope run`.
+  [b]Findings[/]     Status keys: c confirmed, p false positive, x fixed, k accepted risk, n new.
+               [ and ] lower and raise the severity. w writes the report (Markdown and HTML).
+  [b]Health[/]       Machine overview. Read-only.
+  [b]Cheat sheet[/]  Enter leaves the dashboard and prints the command; y copies it to the clipboard."""
+
+
+# ---------- small file helpers the tabs need ----------
+
+def scope_entries(path: Path) -> list[tuple[int, bool, str]]:
+    """(line index, is exclusion, value) for every rule in scope.txt."""
+    rows = []
+    for i, line in enumerate(path.read_text().splitlines() if path.exists() else []):
+        s = line.split("#")[0].strip()
+        if s:
+            rows.append((i, s.startswith("!"), s.lstrip("! ")))
+    return rows
+
+
+def scope_add(path: Path, value: str, excluded: bool) -> str:
+    """Append one rule; returns the normalized value. ValueError if it is not a valid rule or a duplicate."""
+    value = sc.normalize(value)
+    if any(v == value and e == excluded for _, e, v in scope_entries(path)):
+        raise ValueError(f"{value} is already listed")
+    text = path.read_text() if path.exists() else ""
+    path.write_text(text + ("" if not text or text.endswith("\n") else "\n") + ("!" if excluded else "") + value + "\n")
+    return value
+
+
+def scope_delete(path: Path, line_index: int) -> None:
+    lines = path.read_text().splitlines()
+    del lines[line_index]
+    path.write_text("\n".join(lines) + ("\n" if lines else ""))
+
+
+def read_log(path: Path, limit: int = 200) -> list[dict]:
+    entries = []
+    for line in (path.read_text().splitlines() if path.exists() else [])[-limit:]:
+        try:
+            entries.append(json.loads(line))
+        except json.JSONDecodeError:
+            pass
+    return entries[::-1]
+
+
+def open_count(folder: Path) -> str:
+    db_path = folder / "findings.db"
+    if not db_path.exists():
+        return "-"
+    db = fd.open_db(db_path)
+    try:
+        return str(len(fd.search(db, include_closed=False)))
+    finally:
+        db.close()
+
+
+# ---------- dialogs ----------
+
+class Help(ModalScreen[None]):
+    DEFAULT_CSS = """
+    Help { align: center middle; }
+    Help > VerticalScroll { width: 96; height: auto; max-height: 90%; padding: 1 2;
+                            border: thick #2e7d32; background: #0f161d; }
+    """
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll():
+            yield Static(HELP)
+
+    def on_key(self, event: events.Key) -> None:
+        event.stop()
+        self.dismiss(None)
+
+
+class Form(ModalScreen[dict | None]):
+    """A few text fields. Enter submits, Esc cancels."""
+    DEFAULT_CSS = """
+    Form { align: center middle; }
+    Form > Vertical { width: 84; height: auto; padding: 1 2; border: thick #2e7d32; background: #0f161d; }
+    Form Label { color: #78909c; margin-top: 1; }
+    Form .title { color: #69f0ae; text-style: bold; margin-top: 0; }
+    Form .hint { color: #607d8b; }
+    Form Input { border: round #1b3a24; background: #0b1016; }
+    Form Input:focus { border: round #2e7d32; }
+    """
+
+    def __init__(self, title: str, fields: list[tuple[str, str, str]]) -> None:
+        super().__init__()
+        self.form_title, self.fields = title, fields
+
+    def compose(self) -> ComposeResult:
+        with Vertical():
+            yield Label(self.form_title, classes="title")
+            for name, label, default in self.fields:
+                yield Label(label)
+                yield Input(value=default, id=f"field-{name}", select_on_focus=False)
+            yield Label("Enter save    Esc cancel", classes="hint")
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        self.dismiss({name: self.query_one(f"#field-{name}", Input).value.strip() for name, _, _ in self.fields})
+
+    def on_key(self, event: events.Key) -> None:
+        if event.key == "escape":
+            event.stop()
+            self.dismiss(None)
+
+
+class Confirm(ModalScreen[bool]):
+    DEFAULT_CSS = """
+    Confirm { align: center middle; }
+    Confirm > Vertical { width: 76; height: auto; padding: 1 2; border: thick #ff5252; background: #0f161d; }
+    """
+
+    def __init__(self, question: str) -> None:
+        super().__init__()
+        self.question = question
+
+    def compose(self) -> ComposeResult:
+        with Vertical():
+            yield Static(Text.assemble((self.question + "\n\n", TEXT), ("y", f"bold {GREEN}"), (" yes    ", GREY),
+                                       ("n / Esc", f"bold {GREEN}"), (" no", GREY)))
+
+    def on_key(self, event: events.Key) -> None:
+        event.stop()
+        if event.key == "y":
+            self.dismiss(True)
+        elif event.key in ("n", "escape", "q"):
+            self.dismiss(False)
+
+
+# ---------- the app ----------
+
+class Workdesk(App[tuple | None]):
+    TITLE = "workdesk"
+    CSS = """
+    Screen { background: #0b1016; layout: vertical; }
+    #top { height: 1; background: #111a22; color: #b0bec5; padding: 0 1; }
+    #keys { height: 1; background: #111a22; color: #607d8b; padding: 0 1; }
+    TabbedContent { height: 1fr; }
+    Tabs { background: #0f161d; }
+    Tab { color: #78909c; }
+    Tab.-active { color: #69f0ae; text-style: bold; }
+    Underline > .underline--bar { color: #2e7d32; background: #1b3a24; }
+    TabPane { padding: 0; }
+    DataTable { height: 1fr; border: round #1b3a24; background: #0b1016;
+                border-title-color: #69f0ae; border-title-style: bold; }
+    DataTable:focus { border: round #2e7d32; }
+    DataTable > .datatable--header { background: #111a22; color: #78909c; text-style: bold; }
+    DataTable > .datatable--cursor { background: #163a22; }
+    DataTable > .datatable--even-row { background: #0e151c; }
+    .pane { border: round #1b3a24; background: #0f161d; padding: 0 1;
+            border-title-color: #69f0ae; border-title-style: bold; }
+    #scope-rules { width: 46; }
+    #finding-detail { height: 12; }
+    #health-view { height: 1fr; }
+    #cheat-search { border: round #1b3a24; background: #0f161d; height: 3; }
+    #cheat-search:focus { border: round #2e7d32; }
+    .empty { color: #607d8b; padding: 1 2; }
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.finding_filter = "open"
+        self.finding_text = ""
+        self.health_data: dict | None = None
+
+    # ── layout ────────────────────────────────────────────────────────────────
+    def compose(self) -> ComposeResult:
+        yield Static("", id="top")
+        with TabbedContent(initial="projects"):
+            with TabPane("1 Projects", id="projects"):
+                yield DataTable(id="projects-table", cursor_type="row", zebra_stripes=True)
+            with TabPane("2 Scope", id="scope"):
+                with Horizontal():
+                    yield DataTable(id="scope-rules", cursor_type="row", zebra_stripes=True)
+                    yield DataTable(id="scope-log", cursor_type="row", zebra_stripes=True)
+            with TabPane("3 Findings", id="findings"):
+                yield DataTable(id="findings-table", cursor_type="row", zebra_stripes=True)
+                with VerticalScroll(id="finding-detail", classes="pane"):
+                    yield Static("", id="finding-text")
+            with TabPane("4 Health", id="health"):
+                with VerticalScroll(id="health-view", classes="pane"):
+                    yield Static("loading…", id="health-text")
+            with TabPane("5 Cheat sheet", id="cheatsheet"):
+                yield Input(placeholder="search: type words, Enter to go to the list", id="cheat-search")
+                yield DataTable(id="cheat-table", cursor_type="row", zebra_stripes=True)
+        yield Static("", id="keys")
+
+    def on_mount(self) -> None:
+        self.query_one("#projects-table", DataTable).add_columns("", "PROJECT", "TARGET", "OPENED", "OPEN FINDINGS",
+                                                                 "DESCRIPTION")
+        self.query_one("#scope-rules", DataTable).add_columns("", "RULE")
+        self.query_one("#scope-log", DataTable).add_columns("TIME", "RESULT", "COMMAND")
+        self.query_one("#findings-table", DataTable).add_columns("ID", "SEVERITY", "STATUS", "TARGET", "TITLE")
+        self.query_one("#cheat-table", DataTable).add_columns("CATEGORY", "COMMAND", "DESCRIPTION")
+        self.query_one("#finding-detail").border_title = "finding"
+        self.query_one("#health-view").border_title = "machine health"
+        self.reload()
+        self.load_health()
+        self.query_one("#projects-table", DataTable).focus()
+
+    # ── state ─────────────────────────────────────────────────────────────────
+    @property
+    def tab(self) -> str:
+        return self.query_one(TabbedContent).active
+
+    def folder(self) -> Path | None:
+        name = active_name()
+        folder = projects_dir() / name
+        return folder if name and folder.is_dir() else None
+
+    def selected(self, table_id: str) -> str | None:
+        table = self.query_one(table_id, DataTable)
+        if not table.row_count:
+            return None
+        try:
+            return table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
+        except Exception:  # noqa: BLE001 - the table is being rebuilt
+            return None
+
+    def _fill(self, table_id: str, rows: list[tuple], title: str) -> None:
+        """Rebuild a table, keeping the cursor on the same row key where possible."""
+        table = self.query_one(table_id, DataTable)
+        before = self.selected(table_id)
+        table.clear()
+        for key, *cells in rows:
+            table.add_row(*cells, key=str(key))
+        table.border_title = title
+        keys = [str(r[0]) for r in rows]
+        if before in keys:
+            table.move_cursor(row=keys.index(before))
+
+    # ── loading ───────────────────────────────────────────────────────────────
+    def reload(self) -> None:
+        self.load_projects()
+        self.load_scope()
+        self.load_findings()
+        self.load_cheatsheet()
+        self.draw_top()
+        self.draw_keys()
+
+    def draw_top(self) -> None:
+        folder = self.folder()
+        t = Text()
+        t.append(" ▣ WORKDESK ", style=f"bold {GREEN}")
+        t.append(f"  {socket.gethostname()}  ", style=TEXT)
+        if folder:
+            t.append(" project ", style=GREY)
+            t.append(folder.name, style=f"bold {GREEN}")
+            target = pj.read_meta(folder).get("target", "")
+            if target:
+                t.append("  target ", style=GREY)
+                t.append(target, style=TEAL)
+        else:
+            t.append(" no active project", style=YELLOW)
+        if self.health_data is not None:
+            flat = [x for items in self.health_data.values() for x in items]
+            problems = sum(level == hl.PROBLEM for level, _ in flat)
+            warnings = sum(level == hl.WARN for level, _ in flat)
+            t.append("   health ", style=GREY)
+            if problems or warnings:
+                t.append(f"✗ {problems} ", style=f"bold {RED}" if problems else GREY)
+                t.append(f"! {warnings}", style=f"bold {YELLOW}" if warnings else GREY)
+            else:
+                t.append("✓ ok", style=GREEN)
+        self.query_one("#top", Static).update(t)
+
+    def draw_keys(self) -> None:
+        t = Text()
+        for key, label in (*KEYS[self.tab], ("1-5", "tabs"), ("?", "help"), ("q", "quit")):
+            t.append(f" {key} ", style=f"bold {GREEN}")
+            t.append(f"{label} ", style=GREY)
+        self.query_one("#keys", Static).update(t)
+
+    def load_projects(self) -> None:
+        active = active_name()
+        rows = []
+        for name, meta in pj.projects():
+            is_active = name == active
+            rows.append((name, Text("▶" if is_active else "", style=f"bold {GREEN}"),
+                         Text(name, style=f"bold {GREEN}" if is_active else TEXT),
+                         Text(meta.get("target", ""), style=TEAL), Text(meta.get("opened", ""), style=GREY),
+                         Text(open_count(projects_dir() / name), style=TEXT),
+                         Text(meta.get("description", ""), style=GREY)))
+        self._fill("#projects-table", rows, f"projects in {projects_dir()} · {len(rows)}"
+                   + ("" if rows else " · press n to create the first one"))
+
+    def load_scope(self) -> None:
+        folder = self.folder()
+        if folder is None:
+            self._fill("#scope-rules", [], "scope · no active project")
+            self._fill("#scope-log", [], "run log")
+            return
+        rules = [(index, Text("✗" if excluded else "✓", style=RED if excluded else GREEN),
+                  Text(value + ("  (excluded)" if excluded else ""), style=GREY if excluded else TEXT))
+                 for index, excluded, value in scope_entries(folder / "scope.txt")]
+        self._fill("#scope-rules", rules, f"scope of {folder.name} · {len(rules)}"
+                   + ("" if rules else " · empty: nothing is allowed"))
+        log = []
+        for i, entry in enumerate(read_log(folder / "log.jsonl")):
+            refused = entry.get("outcome") == "refused"
+            result = Text("refused", style=RED) if refused else Text(f"exit {entry.get('exit_code', '?')}", style=GREEN)
+            log.append((i, Text(str(entry.get("time", ""))[:19].replace("T", " "), style=GREY), result,
+                        Text(str(entry.get("command", "")), style=TEXT)))
+        self._fill("#scope-log", log, f"run log · {len(log)}")
+
+    def finding_rows(self) -> list:
+        folder = self.folder()
+        if folder is None or not (folder / "findings.db").exists():
+            return []
+        db = fd.open_db(folder / "findings.db")
+        try:
+            status = self.finding_filter if self.finding_filter in fd.STATUSES else ""
+            return fd.search(db, status=status, text=self.finding_text,
+                             include_closed=self.finding_filter != "open")
+        finally:
+            db.close()
+
+    def load_findings(self) -> None:
+        folder = self.folder()
+        rows = [(r["id"], Text(str(r["id"]), style=GREY),
+                 Text(r["severity"], style=SEVERITY_STYLE[r["severity"]]),
+                 Text(r["status"], style=GREY if r["status"] in ("false-positive", "fixed") else TEXT),
+                 Text(r["target"][:44], style=TEAL), Text(r["title"][:90], style=TEXT))
+                for r in self.finding_rows()]
+        title = "findings · no active project" if folder is None else \
+            f"findings of {folder.name} · {len(rows)} · filter: {self.finding_filter}" + (
+                f" · search: {self.finding_text}" if self.finding_text else "") + (
+                "" if rows or self.finding_filter != "open" else " · press i to import tool output")
+        self._fill("#findings-table", rows, title)
+        self.draw_finding()
+
+    def draw_finding(self) -> None:
+        finding_id = self.selected("#findings-table")
+        row = next((r for r in self.finding_rows() if str(r["id"]) == finding_id), None)
+        view = self.query_one("#finding-text", Static)
+        if row is None:
+            view.update(Text("no finding selected", style=GREY))
+            return
+        t = Text()
+        t.append(f"{row['id']}. {row['title']}\n", style=f"bold {TEXT}")
+        t.append(row["severity"], style=SEVERITY_STYLE[row["severity"]])
+        t.append(f"  ·  {row['status']}  ·  {row['target']}  ·  {row['tool']} ({row['ref']})\n", style=GREY)
+        t.append(f"seen {row['first_seen'][:10]} … {row['last_seen'][:10]}\n", style=GREY)
+        if row["note"]:
+            t.append(f"note: {row['note']}\n", style=YELLOW)
+        if row["description"]:
+            t.append(f"\n{row['description']}\n", style=TEXT)
+        if row["evidence"]:
+            t.append(f"\n{row['evidence']}\n", style=TEAL)
+        view.update(t)
+
+    def cheat_rows(self) -> list:
+        words = self.query_one("#cheat-search", Input).value.split()
+        return cs.search(cs.load(), words)
+
+    def load_cheatsheet(self) -> None:
+        entries = self.cheat_rows()
+        rows = [(e.number, Text(e.category, style=TEAL), Text(e.command, style=TEXT),
+                 Text(e.description, style=GREY)) for e in entries]
+        self._fill("#cheat-table", rows, f"cheat sheet · {len(rows)} · {cs.file_path()}")
+
+    @work(thread=True, exclusive=True, group="health")
+    def load_health(self) -> None:
+        data = hl.collect()
+        self.call_from_thread(self.show_health, data)
+
+    def show_health(self, data: dict) -> None:
+        self.health_data = data
+        t = Text()
+        for title, items in data.items():
+            t.append(f"\n{title}\n", style=f"bold {TEXT}")
+            for level, text in items:
+                mark, style = LEVEL_STYLE[level]
+                t.append(f"  {mark} ", style=style)
+                t.append(f"{text}\n", style=GREY if level == hl.INFO else TEXT)
+        t.append(f"\nchecked {dt.datetime.now():%H:%M:%S} · r to refresh\n", style=GREY)
+        self.query_one("#health-text", Static).update(t)
+        self.draw_top()
+
+    # ── events ────────────────────────────────────────────────────────────────
+    def go(self, tab: str) -> None:
+        self.query_one(TabbedContent).active = tab
+
+    def on_tabbed_content_tab_activated(self, _event: TabbedContent.TabActivated) -> None:
+        self.draw_keys()
+        focus = {"projects": "#projects-table", "scope": "#scope-rules", "findings": "#findings-table",
+                 "health": "#health-view", "cheatsheet": "#cheat-table"}[self.tab]
+        self.query_one(focus).focus()
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        if event.data_table.id == "findings-table":
+            self.draw_finding()
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        key = event.row_key.value
+        if event.data_table.id == "projects-table" and key:
+            self.set_active(key)
+        elif event.data_table.id == "cheat-table" and key:
+            entry = next((e for e in cs.load() if str(e.number) == key), None)
+            if entry:
+                self.exit(("print", entry.command))
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id == "cheat-search":
+            self.load_cheatsheet()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id == "cheat-search":
+            self.query_one("#cheat-table", DataTable).focus()
+
+    def on_key(self, event: events.Key) -> None:
+        if len(self.screen_stack) > 1:
+            return
+        if isinstance(self.focused, Input):
+            if event.key == "escape":
+                self.focused.value = ""
+                self.query_one("#cheat-table", DataTable).focus()
+            return
+        key = event.character if event.character and event.character.isprintable() else event.key
+        if key in "12345" and len(key) == 1:
+            self.go(TABS[int(key) - 1])
+        elif key == "q":
+            self.exit(None)
+        elif key == "?":
+            self.push_screen(Help())
+        elif key == "r":
+            self.reload()
+            self.load_health()
+            self.notify("Reloaded.", title="workdesk")
+        else:
+            handler = getattr(self, f"keys_{self.tab}", None)
+            if handler:
+                handler(key)
+                return
+            return
+        event.stop()
+
+    # ── projects ──────────────────────────────────────────────────────────────
+    def set_active(self, name: str) -> None:
+        try:
+            pj.activate(name)
+        except SystemExit as e:
+            self.notify(str(e), severity="error")
+            return
+        os.environ["PROJECT"] = name          # an inherited PROJECT would otherwise win over the choice
+        self.finding_text = ""
+        self.reload()
+        self.notify(f"Active project: {name}", title="workdesk")
+
+    def keys_projects(self, key: str) -> None:
+        name = self.selected("#projects-table")
+        if key == "n":
+            def done(values: dict | None) -> None:
+                if not values or not values["name"]:
+                    return
+                try:
+                    pj.create(values["name"], values["target"], values["description"])
+                except SystemExit as e:
+                    self.notify(str(e), severity="error")
+                    return
+                self.set_active(values["name"])
+
+            self.push_screen(Form("New project", [("name", "Name (letters, digits, . - _)", ""),
+                                                  ("target", "Main target: domain or IP (optional)", ""),
+                                                  ("description", "Description (optional)", "")]), done)
+
+    # ── scope ─────────────────────────────────────────────────────────────────
+    def keys_scope(self, key: str) -> None:
+        folder = self.folder()
+        if folder is None:
+            self.notify("No active project. Pick one on the Projects tab.", severity="warning")
+            return
+        path = folder / "scope.txt"
+        if key in ("a", "x"):
+            excluded = key == "x"
+
+            def done(values: dict | None) -> None:
+                added = []
+                for item in (values or {}).get("value", "").replace(",", " ").split():
+                    try:
+                        added.append(scope_add(path, item, excluded))
+                    except ValueError as e:
+                        self.notify(str(e), severity="error")
+                if added:
+                    self.load_scope()
+                    self.notify(("Excluded: " if excluded else "Added: ") + ", ".join(added))
+
+            self.push_screen(Form("Exclude from scope" if excluded else "Add to scope",
+                                  [("value", "Domain, *.domain, IP or range (several separated by spaces)", "")]), done)
+        elif key == "d":
+            line = self.selected("#scope-rules")
+            if line is None:
+                return
+            value = next((v for i, _, v in scope_entries(path) if str(i) == line), "")
+
+            def done(yes: bool | None) -> None:
+                if yes:
+                    scope_delete(path, int(line))
+                    self.load_scope()
+
+            self.push_screen(Confirm(f"Delete the scope entry {value}?"), done)
+        elif key == "c":
+            def done(values: dict | None) -> None:
+                target = (values or {}).get("value", "")
+                if not target:
+                    return
+                try:
+                    ok, reason = sc.check(target, sc.parse(path.read_text() if path.exists() else ""))
+                except ValueError as e:
+                    self.notify(str(e), severity="error")
+                    return
+                self.notify(f"{target}: {'IN SCOPE' if ok else 'OUT OF SCOPE'} ({reason})",
+                            severity="information" if ok else "error", timeout=8)
+
+            self.push_screen(Form("Check a target", [("value", "URL, host, IP or range", "")]), done)
+
+    # ── findings ──────────────────────────────────────────────────────────────
+    def _update_finding(self, finding_id: str, column: str, value: str) -> None:
+        folder = self.folder()
+        if folder is None or column not in ("status", "severity", "note"):
+            return
+        db = fd.open_db(folder / "findings.db")
+        try:
+            db.execute(f"UPDATE finding SET {column}=? WHERE id=?", (value, int(finding_id)))
+            db.commit()
+        finally:
+            db.close()
+        self.load_findings()
+        self.load_projects()
+
+    def keys_findings(self, key: str) -> None:
+        folder = self.folder()
+        if folder is None:
+            self.notify("No active project. Pick one on the Projects tab.", severity="warning")
+            return
+        finding_id = self.selected("#findings-table")
+        row = next((r for r in self.finding_rows() if str(r["id"]) == finding_id), None)
+        if key == "f":
+            self.finding_filter = FINDING_FILTERS[(FINDING_FILTERS.index(self.finding_filter) + 1) % len(FINDING_FILTERS)]
+            self.load_findings()
+        elif key == "/":
+            def done(values: dict | None) -> None:
+                if values is not None:
+                    self.finding_text = values["text"]
+                    self.load_findings()
+
+            self.push_screen(Form("Search findings", [("text", "Text in title, target or description (empty = all)",
+                                                       self.finding_text)]), done)
+        elif key == "i":
+            def done(values: dict | None) -> None:
+                name = (values or {}).get("file", "")
+                if not name:
+                    return
+                file = Path(name).expanduser()
+                file = file if file.is_absolute() else folder / file
+                try:
+                    tool, items = fd.read(file.read_text(errors="replace"))
+                except Exception as e:  # noqa: BLE001 - unreadable file or unknown format
+                    self.notify(f"{file.name}: {e}", severity="error", timeout=8)
+                    return
+                db = fd.open_db(folder / "findings.db")
+                try:
+                    new, known = fd.save(db, items)
+                finally:
+                    db.close()
+                self.load_findings()
+                self.load_projects()
+                self.notify(f"{file.name}: {tool}, {new} new, {known} already known")
+
+            self.push_screen(Form("Import tool output", [("file", f"File (relative to {folder}): nuclei, httpx, "
+                                                          "nikto JSON or nmap XML", "scans/")]), done)
+        elif key == "w":
+            db = fd.open_db(folder / "findings.db")
+            try:
+                rows = fd.search(db, include_closed=False)
+            finally:
+                db.close()
+            date = dt.date.today().isoformat()
+            (folder / "report").mkdir(exist_ok=True)
+            for ext, make in (("md", fd.report_md), ("html", fd.report_html)):
+                (folder / "report" / f"findings-{date}.{ext}").write_text(make(rows, folder.name, date))
+            self.notify(f"Report with {len(rows)} findings written to {folder / 'report'} (md and html)", timeout=8)
+        elif row is None:
+            return
+        elif key in STATUS_KEYS:
+            self._update_finding(finding_id, "status", STATUS_KEYS[key])
+        elif key in ("[", "]"):
+            i = fd.SEVERITIES.index(row["severity"]) + (1 if key == "[" else -1)
+            if 0 <= i < len(fd.SEVERITIES):
+                self._update_finding(finding_id, "severity", fd.SEVERITIES[i])
+        elif key == "e":
+            def done(values: dict | None) -> None:
+                if values is not None:
+                    self._update_finding(finding_id, "note", values["note"])
+
+            self.push_screen(Form(f"Note on finding {finding_id}", [("note", "Note", row["note"] or "")]), done)
+
+    # ── health ────────────────────────────────────────────────────────────────
+    def keys_health(self, _key: str) -> None:
+        return
+
+    # ── cheat sheet ───────────────────────────────────────────────────────────
+    def keys_cheatsheet(self, key: str) -> None:
+        number = self.selected("#cheat-table")
+        entry = next((e for e in cs.load() if str(e.number) == number), None)
+        if key == "/":
+            self.query_one("#cheat-search", Input).focus()
+        elif key == "a":
+            def done(values: dict | None) -> None:
+                if values and values["command"]:
+                    cs.add(values["command"], values["description"], values["category"] or cs.DEFAULT_CATEGORY)
+                    self.load_cheatsheet()
+                    self.notify("Added to the cheat sheet.")
+
+            self.push_screen(Form("Add a command", [("command", "Command", ""), ("description", "Description", ""),
+                                                    ("category", "Category", entry.category if entry else "")]), done)
+        elif entry is None:
+            return
+        elif key == "y":
+            self.copy_to_clipboard(entry.command)
+            self.notify(f"Copied: {entry.command}")
+        elif key == "d":
+            def done(yes: bool | None) -> None:
+                if yes:
+                    cs.remove(entry.number)
+                    self.load_cheatsheet()
+
+            self.push_screen(Confirm(f"Delete this command from the cheat sheet?\n\n{entry.command}"), done)
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in ("-h", "--help"):
+        print("workdesk: full-screen dashboard over project, scope, findings, health and cheatsheet.\n"
+              "Run it without arguments. Keys: 1-5 tabs, ? help, q quit.")
+        return 0
+    result = Workdesk().run()
+    if result and result[0] == "print":
+        print(result[1])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

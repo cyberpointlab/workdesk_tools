@@ -17,7 +17,7 @@ from workdesk import colour, plural  # noqa: E402
 
 OK, INFO, WARN, PROBLEM = "ok", "info", "warning", "problem"
 _MARK = {OK: ("✓", "32"), INFO: ("·", "90"), WARN: ("!", "1;33"), PROBLEM: ("✗", "1;31")}
-ATTACKMON = Path(__file__).resolve().parent.parent / "attack_monitor" / "attackmon"
+ATTACKMON = Path(__file__).resolve().parent.parent.parent / "attack_monitor" / "attackmon"
 
 
 def run(argv: list[str], timeout: int = 15) -> str:

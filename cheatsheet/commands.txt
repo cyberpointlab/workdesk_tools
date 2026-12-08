@@ -9,6 +9,7 @@ ls -lah  ## listing with hidden files and sizes
 cd -  ## back to the previous folder
 
 [System]
+workdesk  ## full-screen dashboard: projects, scope, findings, health, cheat sheet
 health  ## machine health overview on one screen
 health -b  ## warnings and problems only
 uname -r  ## which kernel is running now
@@ -27,7 +28,6 @@ cd ~/tooling_custom/attack_monitor && ./attackmon status  ## attack sensor statu
 [Project]
 project new client-a -t example.com  ## new project with folders, becomes active
 project list  ## all projects; the arrow marks the active one
-project open  ## tmux session of the active project
 cd "$(project path)"  ## jump to the active project's folder
 
 [Scope]

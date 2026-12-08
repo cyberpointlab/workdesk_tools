@@ -8,6 +8,8 @@ for tool in project scope findings health cheatsheet; do
   ln -sfn "$DIR/$tool/$tool.py" "$BIN/$tool"
   echo "  $tool -> $DIR/$tool/$tool.py"
 done
+ln -sfn "$DIR/dashboard/workdesk" "$BIN/workdesk"
+echo "  workdesk -> $DIR/dashboard/workdesk  (needs 'uv'; the first run builds the environment)"
 ln -sfn "$DIR/repository/repository" "$BIN/repository"
 echo "  repository -> $DIR/repository/repository  (needs 'uv'; the first run builds the environment)"
 case ":$PATH:" in *":$BIN:"*) ;; *) echo "Add $BIN to PATH." ;; esac

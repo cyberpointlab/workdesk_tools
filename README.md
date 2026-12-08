@@ -1,22 +1,23 @@
 # workdesk_tools
 
 Small tools for day-to-day work on a security testing machine. The interface and messages are
-in English. Everything except `repository` is plain Python (3.11+) with no extra packages.
+in English. Everything except `repository` and `workdesk` is plain Python (3.11+) with no extra packages.
 
 | Command | What it is for |
 |---|---|
-| `project` | a workspace per engagement: folders, active project, tmux session |
+| `project` | a workspace per engagement: folders, active project |
 | `scope` | scope guard: checks the target before running a command and keeps a log |
 | `findings` | findings notebook: tool output import, statuses, report |
 | `health` | machine health overview on one screen |
 | `cheatsheet` | your commands in one place, with insertion into the command line |
 | `repository` | tool browser: what is installed, install, upgrade, remove ([instructions](repository/README.md)) |
+| `workdesk` | full-screen dashboard over all of the above except `repository` |
 
 ## Setup
 
 ```bash
-git clone git@github.com:cyberpointlab/workdesk_tools.git ~/tooling_custom
-~/tooling_custom/install.sh        # links the commands into ~/.local/bin
+git clone git@github.com:cyberpointlab/workdesk_tools.git ~/tooling_custom/workdesk
+~/tooling_custom/workdesk/install.sh        # links the commands into ~/.local/bin
 ```
 
 Tests: `pytest project scope findings health cheatsheet`, and for `repository`
@@ -25,13 +26,12 @@ Tests: `pytest project scope findings health cheatsheet`, and for `repository`
 ## How the tools work together
 
 Projects are folders in `~/projects` (or `$PROJECTS_DIR`). One of them is **active**; `scope` and
-`findings` work on it unless you pass `-p name`. Inside a project's tmux session the active
-project is the one the session belongs to.
+`findings` work on it unless you pass `-p name`.
 
 ```bash
 project new client-a -t example.com       # folders + scope.txt + notes.md, becomes active
 scope add '*.example.com' 10.0.0.0/24     # what may be touched
-project open                              # tmux session: work, scans, notes; sets $TARGET
+cd "$(project path)"                      # go to the project folder
 scope run -- command https://example.com -o scans/output.json
 findings import scans/output.json         # into the project database, without duplicates
 findings mark confirmed 3 -n "checked by hand"
@@ -41,7 +41,7 @@ findings report -f html                   # into the report/ folder
 ## project
 
 `project new NAME [-t target] [-d description]`, `project list`, `project use NAME`,
-`project open [NAME]`, `project path [NAME]`, `project info [NAME]`.
+`project path [NAME]`, `project info [NAME]`.
 
 Project folder: `recon/`, `scans/`, `evidence/`, `report/`, `scope.txt`, `notes.md`,
 `project.toml`, and later `findings.db` and `log.jsonl`.
@@ -101,3 +101,20 @@ The commands are in `cheatsheet/commands.txt`: `[Category]` on its own line, the
   running it; whatever is already typed on the line is used as the search. Enable it with the
   line `eval "$(cheatsheet zsh)"` in `~/.zshrc`. If `fzf` is installed the picker uses it;
   otherwise you type a number.
+
+## workdesk
+
+`workdesk` opens a full-screen terminal dashboard with five tabs. It reads and writes the same
+files as the commands, so the two can be mixed freely. It needs `uv`; the first run builds its
+environment.
+
+| Tab | What you can do |
+|---|---|
+| 1 Projects | `Enter` makes a project active, `n` creates one |
+| 2 Scope | `a` add, `x` exclude, `d` delete an entry, `c` check a target; the right pane is the `scope run` log |
+| 3 Findings | `c` confirmed, `p` false positive, `x` fixed, `k` accepted, `n` new; `[` `]` severity; `e` note; `i` import; `w` write the report; `f` filter; `/` search |
+| 4 Health | the machine overview; `r` refreshes |
+| 5 Cheat sheet | `/` search, `Enter` leaves the dashboard and prints the command, `y` copies it, `a` add, `d` delete |
+
+`1`-`5` switch tabs, `?` shows help, `q` quits. Scope and Findings always show the active project.
+Tests: `cd dashboard && uv run --frozen pytest`.

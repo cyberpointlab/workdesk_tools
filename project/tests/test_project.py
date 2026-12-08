@@ -48,9 +48,3 @@ def test_variable_takes_precedence(base, monkeypatch):
     monkeypatch.setenv("PROJECT", "b")
     assert project.project_dir().name == "b"
 
-
-def test_tmux_commands(base):
-    n = project.tmux_commands("k.a", base / "k.a", "10.0.0.1")
-    assert n[0][:5] == ["tmux", "new-session", "-d", "-s", "k_a"]
-    assert ["tmux", "set-environment", "-t", "k_a", "TARGET", "10.0.0.1"] in n
-    assert [x[6] for x in n if x[1] == "new-window"] == ["scans", "notes"]

@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
-"""project: a workspace per engagement (folders, active project, tmux session)."""
+"""project: a workspace per engagement (folders, active project)."""
 from __future__ import annotations
 
 import argparse
 import datetime as dt
-import os
 import re
-import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -15,7 +12,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
 from workdesk import active_name, colour, plural, project_dir, projects_dir  # noqa: E402
 
 SUBDIRS = ("recon", "scans", "evidence", "report")
-WINDOWS = (("work", ""), ("scans", "scans"), ("notes", ""))
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
@@ -66,36 +62,6 @@ def projects() -> list[tuple[str, dict]]:
             if d.is_dir() and not d.name.startswith(".")]
 
 
-def tmux_commands(name: str, folder: Path, target: str) -> list[list[str]]:
-    """Commands that create the project's tmux session (without attaching to it)."""
-    session = name.replace(".", "_")
-    cmds = [["tmux", "new-session", "-d", "-s", session, "-n", WINDOWS[0][0], "-c", str(folder),
-             "-e", f"PROJECT={name}", "-e", f"TARGET={target}"],
-            ["tmux", "set-environment", "-t", session, "PROJECT", name],
-            ["tmux", "set-environment", "-t", session, "TARGET", target]]
-    for window, sub in WINDOWS[1:]:
-        cmds.append(["tmux", "new-window", "-d", "-t", f"{session}:", "-n", window,
-                     "-c", str(folder / sub), "-e", f"PROJECT={name}", "-e", f"TARGET={target}"])
-    return cmds
-
-
-def open_session(name: str) -> int:
-    folder = activate(name or active_name())
-    name = folder.name
-    if not shutil.which("tmux"):
-        raise SystemExit("tmux is not installed; the project folder is " + str(folder))
-    session = name.replace(".", "_")
-    target = read_meta(folder).get("target", "")
-    if subprocess.run(["tmux", "has-session", "-t", f"={session}"], capture_output=True).returncode != 0:
-        env = {**os.environ, "PROJECT": name, "TARGET": target}
-        for argv in tmux_commands(name, folder, target):
-            subprocess.run(argv, check=True, env=env)
-    if not sys.stdout.isatty():
-        print(f"Session '{session}' is ready: tmux attach -t {session}")
-        return 0
-    action = "switch-client" if os.environ.get("TMUX") else "attach-session"
-    os.execvp("tmux", ["tmux", action, "-t", f"={session}"])
-
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="project", description="A workspace per engagement.")
@@ -105,8 +71,8 @@ def main(argv: list[str] | None = None) -> int:
     n.add_argument("-t", "--target", default="", help="main target (domain or IP); also written to the scope")
     n.add_argument("-d", "--description", default="")
     sp.add_parser("list", help="all projects")
-    for name, text in (("use", "pick the active project"), ("open", "the project's tmux session"),
-                       ("path", "print the project folder"), ("info", "project details")):
+    for name, text in (("use", "pick the active project"), ("path", "print the project folder"),
+                       ("info", "project details")):
         x = sp.add_parser(name, help=text)
         x.add_argument("name", nargs="?", default="")
     a = p.parse_args(argv)
@@ -116,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
         activate(a.name)
         print(f"Created project {colour(a.name, '1;32')} in {folder}")
         print("  subfolders: " + ", ".join(SUBDIRS))
-        print("  next: `scope add …`, then `project open`")
+        print("  next: `scope add …`; go to the folder with `cd \"$(project path)\"`")
     elif a.command in (None, "list"):
         active = active_name()
         everything = projects()
@@ -140,8 +106,6 @@ def main(argv: list[str] | None = None) -> int:
             d = folder / sub
             count = sum(1 for f in d.rglob('*') if f.is_file()) if d.is_dir() else 0
             print(f"  {sub + '/':<11} {plural(count, 'file')}")
-    elif a.command == "open":
-        return open_session(a.name)
     return 0
 
 
