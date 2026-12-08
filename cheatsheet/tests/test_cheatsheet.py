@@ -23,6 +23,7 @@ def sheet(tmp_path, monkeypatch):
     f = tmp_path / "n.txt"
     f.write_text(TEXT)
     monkeypatch.setenv("CHEATSHEET", str(f))
+    monkeypatch.setenv("CHEATSHEET_CATALOG", "")                # tool catalog off unless a test turns it on
     monkeypatch.setattr(s.shutil, "which", lambda _x: None)     # no fzf
     return f
 
@@ -67,3 +68,104 @@ def test_command_line(capsys):
     assert s.main(["pick", "changes"]) == 0
     assert capsys.readouterr().out.strip().endswith("git log --oneline | head")
     assert s.main(["zsh"]) == 0 and "bindkey '^Xs'" in capsys.readouterr().out
+
+
+CATALOG = '''
+["Web".alpha]
+description = "Alpha does web things"
+method = "go"
+
+["Web".beta]
+description = "Not installed"
+method = "apt"
+
+["Host audit".gamma-suite]
+description = "Gamma suite"
+method = "apt"
+bin = ["gamma-cli", "gamma-extra"]
+
+["Passwords".wordlists]
+description = "A folder, not a command"
+method = "manual"
+bin = ["/usr/share/wordlists"]
+'''
+
+
+def test_tools_come_from_the_catalog(sheet, tmp_path, monkeypatch, capsys):
+    catalog = tmp_path / "catalog.toml"
+    catalog.write_text(CATALOG)
+    monkeypatch.setenv("CHEATSHEET_CATALOG", str(catalog))
+    installed = {"alpha", "gamma-extra"}
+    monkeypatch.setattr(s, "find_tool", lambda n: n if n in installed else None)
+    tools = s.tool_entries(start=5)
+    assert [(e.number, e.category, e.command, e.description) for e in tools] == [
+        (5, "Tools · Web", "alpha", "Alpha does web things"),
+        (6, "Tools · Host audit", "gamma-extra", "Gamma suite")]          # first command that is installed
+    everything = s.load()
+    assert len(everything) == 6 and [e.line < 0 for e in everything] == [False] * 4 + [True] * 2
+    assert len(s.load(with_tools=False)) == 4
+    assert [e.command for e in s.search(everything, ["web"])] == ["alpha"]
+    with pytest.raises(SystemExit):
+        s.remove(5)                                              # generated entries are not in the file
+    assert s.main(["list"]) == 0
+    out = capsys.readouterr().out
+    assert "Tools · Web" in out and "2 installed tools" in out
+    assert s.main(["list", "--own"]) == 0 and "Tools ·" not in capsys.readouterr().out
+    installed.clear()                                            # uninstalling a tool drops it from the list
+    assert s.tool_entries() == [] and len(s.load()) == 4
+    catalog.write_text("not toml [")
+    assert s.tool_entries() == []
+
+
+HELP = """Banner v1.2 (c) somebody
+
+usage: demo [-h] [-o FILE]
+            target
+
+options:
+  -h, --help            show this help message and exit
+  -o FILE, --output FILE
+                        write the result to FILE. A second sentence
+                        that continues here.
+  -q: quiet mode
+  --threads N           number of threads
+  --threads to control concurrency, see above
+  -v                    verbose
+  -v                    verbose
+"""
+
+
+def test_options_and_usage_are_extracted():
+    opts = s.options(HELP)
+    assert opts == [("-h, --help", "show this help message and exit"),
+                    ("-o FILE, --output FILE", "write the result to FILE"),
+                    ("-q", "quiet mode"), ("--threads N", "number of threads"), ("-v", "verbose")]
+    assert s.usage_line(HELP, "demo") == "demo [-h] [-o FILE]"
+    assert s.options("no options here\n") == [] and s.usage_line("nothing", "demo") == ""
+    long = s.options("  --" + "x" * 40 + "  " + "word " * 30)[0]
+    assert len(long[0]) == 28 and long[0].endswith("…") and len(long[1]) == 64 and long[1].endswith("…")
+
+
+def test_tool_view(sheet, tmp_path, monkeypatch, capsys):
+    tool = tmp_path / "demo"
+    tool.write_text("#!/bin/sh\ncat <<'X'\n" + HELP + "X\n")
+    tool.chmod(0o755)
+    monkeypatch.setattr(s, "find_tool", lambda n: str(tool) if n == "demo" else None)
+    assert s.tool_help("demo").startswith("Banner v1.2") and s.tool_help("missing") == ""
+    s.add("demo -q target", "quiet run", "Web")
+    s.add("echo demonstration", "not a call of the tool")
+    assert [e.command for e in s.own_for("demo", s.load())] == ["demo -q target"]
+    assert s.main(["tool", "demo"]) == 0
+    out = capsys.readouterr().out
+    assert "usage: demo [-h] [-o FILE]" in out and "demo -q target" in out and "quiet run" in out
+    assert "-o FILE, --output FILE  write the result to FILE" in out and "Banner" not in out
+    assert s.main(["tool", "demo", "--full"]) == 0 and "Banner v1.2" in capsys.readouterr().out
+    assert s.main(["tool", "missing"]) == 1
+
+
+def test_help_never_hangs(tmp_path, monkeypatch):
+    slow = tmp_path / "slow"
+    slow.write_text("#!/bin/sh\necho started\nsleep 30\n")
+    slow.chmod(0o755)
+    monkeypatch.setattr(s, "find_tool", lambda n: str(slow))
+    assert s.tool_help("slow", timeout=0.5) == "started"

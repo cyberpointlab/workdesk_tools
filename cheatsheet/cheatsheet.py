@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
+import signal
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -33,7 +35,12 @@ class Entry:
     category: str
     command: str
     description: str
-    line: int          # index of the line in the file
+    line: int          # index of the line in the file; -1 for entries generated from the tool catalog
+
+
+TOOLS_PREFIX = "Tools · "
+# folders searched for tools besides PATH, the same ones `repository` looks in
+TOOL_DIRS = ("~/.local/bin", "~/go/bin", "/usr/local/bin", "/usr/local/sbin", "/usr/sbin", "/sbin", "/snap/bin")
 
 
 def file_path() -> Path:
@@ -56,9 +63,174 @@ def parse(text: str) -> list[Entry]:
     return entries
 
 
-def load() -> list[Entry]:
+def catalog_path() -> Path | None:
+    """The `repository` tool catalog. CHEATSHEET_CATALOG overrides it; an empty value turns it off."""
+    override = os.environ.get("CHEATSHEET_CATALOG")
+    if override is not None:
+        return Path(override) if override else None
+    return Path(__file__).resolve().parent.parent / "repository" / "src" / "repository" / "catalog.toml"
+
+
+def find_tool(name: str) -> str | None:
+    path = os.pathsep.join([os.environ.get("PATH", ""), *(os.path.expanduser(d) for d in TOOL_DIRS)])
+    return shutil.which(name, path=path)
+
+
+def tool_entries(start: int = 1) -> list[Entry]:
+    """One entry per installed tool from the repository catalog: the command and what it is for.
+
+    Nothing is stored: the list follows the catalog and what is installed right now.
+    """
+    import tomllib
+    path = catalog_path()
+    try:
+        catalog = tomllib.loads(path.read_text()) if path else {}
+    except (OSError, tomllib.TOMLDecodeError):
+        return []
+    entries = []
+    for category, tools in catalog.items():
+        if not isinstance(tools, dict):
+            continue
+        for name, tool in tools.items():
+            if not isinstance(tool, dict):
+                continue
+            # bin lists the commands of the tool; full paths (folders, data sets) are not commands
+            names = [b for b in (tool.get("bin") or [name]) if not b.startswith("/")]
+            command = next((n for n in names if find_tool(n)), None)
+            if command:
+                entries.append(Entry(start + len(entries), TOOLS_PREFIX + category, command,
+                                     str(tool.get("description", "")), -1))
+    return entries
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\r")
+HELP_TIMEOUT = 6
+HELP_LINES = 400
+
+
+def _run_help(argv: list[str], timeout: float) -> str:
+    """Output of one help invocation; empty on failure. Never waits for input and never opens a window."""
+    env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+    env.update(NO_COLOR="1", TERM="dumb", COLUMNS="100")
+    try:
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, errors="replace", env=env, start_new_session=True)
+    except OSError:
+        return ""
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        out, _ = proc.communicate()
+    return _ANSI.sub("", out or "").strip()
+
+
+def tool_help(command: str, timeout: float = HELP_TIMEOUT) -> str:
+    """The tool's own help text, asked from the tool itself (`--help`, then `-h`)."""
+    path = find_tool(command)
+    if not path:
+        return ""
+    best = ""
+    for flag in ("--help", "-h"):
+        out = _run_help([path, flag], timeout)
+        if len(out.splitlines()) >= 5:
+            best = out
+            break
+        best = max(best, out, key=len)
+    lines = best.splitlines()
+    if len(lines) > HELP_LINES:
+        lines = lines[:HELP_LINES] + [f"… ({len(lines) - HELP_LINES} more lines; run `{command} --help`)"]
+    return "\n".join(lines)
+
+
+OPTION_LIMIT = 30
+
+
+def options(help_text: str) -> list[tuple[str, str]]:
+    """The option lines of a help text as (flags, short description), without banners and prose."""
+    lines = help_text.splitlines()
+    found, seen = [], set()
+    for i, raw in enumerate(lines):
+        line = raw.strip()
+        if not re.match(r"-{1,2}[A-Za-z0-9?]", line):
+            continue
+        parts = re.split(r"\s{2,}|\t+|: ", line, maxsplit=1)
+        flags, text = parts[0], parts[1] if len(parts) > 1 else ""
+        indent = len(raw) - len(raw.lstrip())
+        for following in lines[i + 1:i + 3]:              # the description may start or continue on the next lines
+            rest = following.strip()
+            if not rest or rest.startswith("-") or len(following) - len(following.lstrip()) <= indent:
+                break
+            text = f"{text} {rest}".strip()
+        if flags in seen or (not text and len(flags.split()) > 3):   # the latter: a wrapped sentence, not an option
+            continue
+        seen.add(flags)
+        text = re.split(r"(?<=[A-Za-z0-9)])\. ", text, maxsplit=1)[0].rstrip(".")
+        found.append((flags if len(flags) <= 28 else flags[:27] + "…", text if len(text) <= 64 else text[:63] + "…"))
+    return found
+
+
+def usage_line(help_text: str, command: str) -> str:
+    """The one-line usage summary, if the help text has one."""
+    lines = help_text.splitlines()
+    for i, raw in enumerate(lines):
+        if raw.strip().lower().startswith("usage:"):
+            text = raw.strip()[6:].strip() or (lines[i + 1].strip() if i + 1 < len(lines) else "")
+            text = " ".join(text.split())
+            return text if len(text) <= 96 else text[:95] + "…"
+    return ""
+
+
+def own_for(command: str, entries: list[Entry]) -> list[Entry]:
+    """Your own saved commands that call this tool."""
+    return [e for e in entries if e.line >= 0 and command in re.split(r"[\s|;&()`$]+", e.command)]
+
+
+def print_tool(name: str, full: bool = False) -> int:
+    """One tool on one screen: what it is, your commands for it, its options."""
+    entries = load()
+    tool = next((e for e in entries if e.line < 0 and e.command == name), None)
+    if tool is None and not find_tool(name):
+        print(f"cheatsheet: '{name}' is not an installed tool", file=sys.stderr)
+        return 1
+    print(colour(name, "1;32") + (colour(f"  {tool.category.removeprefix(TOOLS_PREFIX)}", "90") if tool else ""))
+    if tool and tool.description:
+        print(tool.description)
+    text = tool_help(name)
+    usage = usage_line(text, name)
+    if usage:
+        print(colour(f"usage: {usage}", "90"))
+    own = own_for(name, entries)
+    print(colour("\nYOUR COMMANDS", "1"))
+    for e in own:
+        print(f"  {e.command}" + (colour(f"   # {e.description}", "90") if e.description else ""))
+    if not own:
+        print(colour(f'  none; add with: cheatsheet add "{name} …" -d "what it does"', "90"))
+    if full:
+        print(colour("\nHELP", "1"))
+        print(text or colour("  the tool printed no help", "90"))
+        return 0
+    opts = options(text)
+    print(colour("\nOPTIONS", "1"))
+    width = min(max((len(f) for f, _ in opts[:OPTION_LIMIT]), default=0), 28)
+    for flags, description in opts[:OPTION_LIMIT]:
+        print(f"  {flags.ljust(width)}  {colour(description, '90')}".rstrip())
+    if not opts:
+        print(colour("  none found in the tool's help" if text else "  the tool printed no help", "90"))
+    if len(opts) > OPTION_LIMIT or (text and not opts):
+        more = f"{len(opts) - OPTION_LIMIT} more; " if len(opts) > OPTION_LIMIT else ""
+        print(colour(f"  {more}full help: cheatsheet tool {name} --full", "90"))
+    return 0
+
+
+def load(with_tools: bool = True) -> list[Entry]:
+    """Your own commands from the file, followed by the installed tools from the catalog."""
     f = file_path()
-    return parse(f.read_text()) if f.exists() else []
+    own = parse(f.read_text()) if f.exists() else []
+    return own + (tool_entries(len(own) + 1) if with_tools else [])
 
 
 def search(entries: list[Entry], words: list[str], category: str = "") -> list[Entry]:
@@ -98,6 +270,9 @@ def remove(number: int) -> Entry:
     e = next((x for x in entries if x.number == number), None)
     if e is None:
         raise SystemExit(f"No entry {number}.")
+    if e.line < 0:
+        raise SystemExit(f"'{e.command}' comes from the repository catalog and follows what is installed; "
+                         "it cannot be removed here.")
     lines = f.read_text().splitlines()
     del lines[e.line]
     f.write_text("\n".join(lines) + "\n")
@@ -135,8 +310,8 @@ def pick(entries: list[Entry], stdin=None) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    subcommands = ("list", "add", "remove", "edit", "pick", "zsh", "path")
-    if not argv or (argv[0] not in subcommands and not argv[0].startswith("-")):
+    subcommands = ("list", "add", "remove", "edit", "pick", "tool", "zsh", "path")
+    if not argv or (argv[0] not in subcommands and argv[0] not in ("-h", "--help")):
         argv = ["list", *argv]              # `cheatsheet disk` = search
     p = argparse.ArgumentParser(prog="cheatsheet", description="Your commands in one place. "
                                 "`cheatsheet word…` searches; Ctrl-x s in zsh inserts the chosen command.")
@@ -145,28 +320,34 @@ def main(argv: list[str] | None = None) -> int:
         x = sp.add_parser(name, help=text)
         x.add_argument("words", nargs="*")
         x.add_argument("-c", "--category", default="")
+        x.add_argument("--own", action="store_true", help="only your own commands, without the installed tools")
     x = sp.add_parser("add", help="add a command")
     x.add_argument("text", help="the command, in quotes")
     x.add_argument("-d", "--description", default="")
     x.add_argument("-c", "--category", default=DEFAULT_CATEGORY)
     x = sp.add_parser("remove", help="remove by its number in the list")
     x.add_argument("number", type=int)
+    x = sp.add_parser("tool", help="one tool: what it is, your saved commands for it, and its options")
+    x.add_argument("name")
+    x.add_argument("--full", action="store_true", help="the tool's complete help text instead of the option list")
     sp.add_parser("edit", help="open the file in the editor")
     sp.add_parser("zsh", help="print the zsh snippet (Ctrl-x s key)")
     sp.add_parser("path", help="where the commands file is")
     a = p.parse_args(argv)
 
     if a.action == "list":
-        entries = search(load(), a.words, a.category)
+        entries = search(load(not a.own), a.words, a.category)
         if not entries:
             print("No matching commands." if load() else
                   "The cheatsheet is empty. Add the first one: "
                   "cheatsheet add \"command\" -d description -c category")
             return 1
         print_entries(entries)
-        print(f"\n{plural(len(entries), 'command')} · {file_path()}")
+        tools = sum(e.line < 0 for e in entries)
+        print(f"\n{plural(len(entries) - tools, 'command')} from {file_path()}"
+              + (f" · {plural(tools, 'installed tool')} from the repository catalog" if tools else ""))
     elif a.action == "pick":
-        choice = pick(search(load(), a.words, a.category))
+        choice = pick(search(load(not a.own), a.words, a.category))
         if not choice:
             return 1
         print(choice)
@@ -181,6 +362,8 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(ZSH)
     elif a.action == "path":
         print(file_path())
+    elif a.action == "tool":
+        return print_tool(a.name, a.full)
     return 0
 
 

@@ -92,8 +92,16 @@ need `sudo`.
 
 ## cheatsheet
 
-The commands are in `cheatsheet/commands.txt`: `[Category]` on its own line, then
-`command  ## description`.
+The cheat sheet has two parts. Your own commands are in `cheatsheet/commands.txt`: `[Category]` on
+its own line, then `command  ## description`. Below them it lists every tool from the `repository`
+catalog that is installed right now, with its command and what it is for, under
+`Tools · <category>`. That part is not stored anywhere: install or remove a tool, or edit the
+catalog, and the list follows. `--own` hides it.
+
+`cheatsheet tool NAME` shows one tool on one screen: what it is, the commands you saved for it,
+and its options. The options are read from the tool's own `--help` at that moment and trimmed to
+flag and one-line description; `--full` prints the complete help. A saved command belongs to a
+tool when it calls it, so `cheatsheet add "NAME …" -d "what it does"` is all it takes.
 
 - `cheatsheet` prints everything, `cheatsheet word…` searches (all words must match)
 - `cheatsheet add "command" -d description -c category`, `cheatsheet remove NUMBER`, `cheatsheet edit`
@@ -114,7 +122,10 @@ environment.
 | 2 Scope | `a` add, `x` exclude, `d` delete an entry, `c` check a target; the right pane is the `scope run` log |
 | 3 Findings | `c` confirmed, `p` false positive, `x` fixed, `k` accepted, `n` new; `[` `]` severity; `e` note; `i` import; `w` write the report; `f` filter; `/` search |
 | 4 Health | the machine overview; `r` refreshes |
-| 5 Cheat sheet | `/` search, `Enter` leaves the dashboard and prints the command, `y` copies it, `a` add, `d` delete |
+| 5 Cheat sheet | `/` search, `Enter` opens an entry (for a tool: your commands for it and its options; `a` saves a command, `f` full help), `y` copies the command, `a` add, `d` delete |
 
-`1`-`5` switch tabs, `?` shows help, `q` quits. Scope and Findings always show the active project.
+The dashboard starts with the focus on the tab bar: `←` `→` choose a tab and the focus stays on the
+bar, `↓` goes into the tab, and `↑` on the first row returns to the bar. The keys in the table above
+work once you are inside a tab. `1`-`5` switch tabs from anywhere, `?` shows help, pressing `q`
+twice quits. Scope and Findings always show the active project.
 Tests: `cd dashboard && uv run --frozen pytest`.

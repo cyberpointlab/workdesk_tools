@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -22,7 +23,7 @@ from textual import events, work  # noqa: E402
 from textual.app import App, ComposeResult  # noqa: E402
 from textual.containers import Horizontal, Vertical, VerticalScroll  # noqa: E402
 from textual.screen import ModalScreen  # noqa: E402
-from textual.widgets import DataTable, Input, Label, Static, TabbedContent, TabPane  # noqa: E402
+from textual.widgets import DataTable, Input, Label, Static, TabbedContent, TabPane, Tabs  # noqa: E402
 from workdesk import active_name, projects_dir  # noqa: E402
 
 GREEN, YELLOW, RED, GREY, TEXT, TEAL = "#69f0ae", "#ffd54f", "#ff5252", "#607d8b", "#cfd8dc", "#4db6ac"
@@ -31,6 +32,8 @@ SEVERITY_STYLE = {"critical": "bold #e040fb", "high": f"bold {RED}", "medium": Y
 LEVEL_STYLE = {hl.OK: ("✓", GREEN), hl.INFO: ("·", GREY), hl.WARN: ("!", f"bold {YELLOW}"),
                hl.PROBLEM: ("✗", f"bold {RED}")}
 FINDING_FILTERS = ("open", "all", "new", "confirmed")
+QUIT_WINDOW = 2.0        # seconds within which the second q must follow the first
+clock = time.monotonic   # replaced in tests
 STATUS_KEYS = {"n": "new", "c": "confirmed", "p": "false-positive", "x": "fixed", "k": "accepted"}
 KEYS = {
     "projects": (("Enter", "make active"), ("n", "new project")),
@@ -39,15 +42,16 @@ KEYS = {
                  ("k", "accepted"), ("n", "new"), ("[ ]", "severity"), ("e", "note"), ("i", "import"),
                  ("w", "write report")),
     "health": (("r", "refresh"),),
-    "cheatsheet": (("/", "search"), ("Enter", "exit and print"), ("y", "copy"), ("a", "add"), ("d", "delete")),
+    "cheatsheet": (("/", "search"), ("Enter", "details"), ("y", "copy"), ("a", "add"), ("d", "delete")),
 }
 HELP = f"""[b {GREEN}]WORKDESK[/]
 One screen over the workdesk tools. Everything here can also be done with the commands
 [b]project[/], [b]scope[/], [b]findings[/], [b]health[/] and [b]cheatsheet[/].
 
 [b {GREEN}]EVERYWHERE[/]
+  ← →  choose a tab on the top bar         ↓  go into the tab      ↑  on the first row: back to the bar
   1-5  switch tab        Tab  move between panes      r  reload
-  ?    this help         q    quit
+  ?    this help         q q  quit (press q twice, so a stray key does not close it)
 
 [b {GREEN}]TABS[/]
   [b]Projects[/]     Enter makes a project active; Scope and Findings always show the active one.
@@ -56,7 +60,8 @@ One screen over the workdesk tools. Everything here can also be done with the co
   [b]Findings[/]     Status keys: c confirmed, p false positive, x fixed, k accepted risk, n new.
                [ and ] lower and raise the severity. w writes the report (Markdown and HTML).
   [b]Health[/]       Machine overview. Read-only.
-  [b]Cheat sheet[/]  Enter leaves the dashboard and prints the command; y copies it to the clipboard."""
+  [b]Cheat sheet[/]  Enter opens an entry. For a tool: your saved commands for it and its options,
+               read from the tool itself. a saves a command for it, f shows the full help."""
 
 
 # ---------- small file helpers the tabs need ----------
@@ -108,6 +113,28 @@ def open_count(folder: Path) -> str:
         db.close()
 
 
+# ---------- widgets that hand focus back to the tab bar ----------
+
+class Table(DataTable):
+    """A table where Up on the first row returns to the tab bar."""
+
+    def action_cursor_up(self) -> None:
+        if self.cursor_row <= 0:
+            self.app.focus_menu()
+        else:
+            super().action_cursor_up()
+
+
+class Pane(VerticalScroll):
+    """A scrolling pane where Up at the top returns to the tab bar."""
+
+    def action_scroll_up(self) -> None:
+        if self.scroll_y <= 0:
+            self.app.focus_menu()
+        else:
+            super().action_scroll_up()
+
+
 # ---------- dialogs ----------
 
 class Help(ModalScreen[None]):
@@ -124,6 +151,114 @@ class Help(ModalScreen[None]):
     def on_key(self, event: events.Key) -> None:
         event.stop()
         self.dismiss(None)
+
+
+class Details(ModalScreen[None]):
+    """One cheat sheet entry in full. For a tool: your saved commands for it and the tool's own help text."""
+    DEFAULT_CSS = """
+    Details { align: center middle; }
+    Details > VerticalScroll { width: 110; height: auto; max-height: 90%; padding: 1 2;
+                               border: thick #2e7d32; background: #0f161d; }
+    """
+
+    def __init__(self, entry) -> None:
+        super().__init__()
+        self.entry = entry
+        self.is_tool = entry.line < 0
+        self.help_text: str | None = None          # None while it is being fetched
+        self.full = False                          # full help text instead of the option list
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(id="details-scroll"):
+            yield Static(self.text(), id="details-text")
+
+    def on_mount(self) -> None:
+        if self.is_tool:
+            self.fetch_help()
+
+    @work(thread=True, exclusive=True)
+    def fetch_help(self) -> None:
+        text = cs.tool_help(self.entry.command)
+        self.app.call_from_thread(self.show_help, text)
+
+    def show_help(self, text: str) -> None:
+        self.help_text = text
+        if self.is_attached:
+            self.query_one("#details-text", Static).update(self.text())
+
+    def text(self) -> Text:
+        e = self.entry
+        t = Text()
+        t.append(e.command, style=f"bold {GREEN}")
+        t.append(f"  {e.category.removeprefix(cs.TOOLS_PREFIX)}\n", style=GREY)
+        if e.description:
+            t.append(f"{e.description}\n", style=TEXT)
+        if not self.is_tool:
+            t.append(f"{cs.file_path()}, line {e.line + 1}\n", style=GREY)
+        else:
+            help_text = self.help_text or ""
+            usage = cs.usage_line(help_text, e.command)
+            if usage:
+                t.append(f"usage: {usage}\n", style=GREY)
+            t.append("\nYOUR COMMANDS\n", style=f"bold {TEXT}")
+            own = cs.own_for(e.command, cs.load(with_tools=False))
+            for o in own:
+                t.append(f"  {o.command}", style=TEXT)
+                t.append(f"   # {o.description}\n" if o.description else "\n", style=GREY)
+            if not own:
+                t.append("  none; a adds one\n", style=GREY)
+            t.append("\nHELP\n" if self.full else "\nOPTIONS\n", style=f"bold {TEXT}")
+            if self.help_text is None:
+                t.append("  asking the tool…\n", style=GREY)
+            elif self.full:
+                t.append((help_text or "  the tool printed no help") + "\n", style=TEAL if help_text else GREY)
+            else:
+                opts = cs.options(help_text)
+                width = min(max((len(f) for f, _ in opts), default=0), 28)
+                for flags, description in opts[:cs.OPTION_LIMIT]:
+                    t.append(f"  {flags.ljust(width)}  ", style=TEAL)
+                    t.append(f"{description}\n", style=GREY)
+                if not opts:
+                    t.append("  none found; f shows the full help\n" if help_text else "  the tool printed no help\n",
+                             style=GREY)
+                elif len(opts) > cs.OPTION_LIMIT:
+                    t.append(f"  {len(opts) - cs.OPTION_LIMIT} more; f shows the full help\n", style=GREY)
+        t.append("\n")
+        keys = [("y", "copy")] + ([("a", "add a command"), ("f", "options / full help"), ("↑ ↓", "scroll")]
+                                  if self.is_tool else []) + [("Esc", "close")]
+        for key, label in keys:
+            t.append(f"{key} ", style=f"bold {GREEN}")
+            t.append(f"{label}   ", style=GREY)
+        return t
+
+    def on_key(self, event: events.Key) -> None:
+        scroll = self.query_one("#details-scroll", VerticalScroll)
+        moves = {"up": scroll.scroll_up, "down": scroll.scroll_down, "pageup": scroll.scroll_page_up,
+                 "pagedown": scroll.scroll_page_down, "home": scroll.scroll_home, "end": scroll.scroll_end}
+        event.stop()
+        if event.key in moves:
+            moves[event.key](animate=False)
+        elif event.key == "y":
+            self.app.copy_to_clipboard(self.entry.command)
+            self.app.notify(f"Copied: {self.entry.command}")
+        elif event.key == "f" and self.is_tool:
+            self.full = not self.full
+            self.query_one("#details-text", Static).update(self.text())
+            scroll.scroll_home(animate=False)
+        elif event.key == "a" and self.is_tool:
+            def done(values: dict | None) -> None:
+                if values and values["command"].strip() not in ("", self.entry.command):
+                    cs.add(values["command"], values["description"],
+                           self.entry.category.removeprefix(cs.TOOLS_PREFIX))
+                    self.app.load_cheatsheet()
+                    self.query_one("#details-text", Static).update(self.text())
+                    self.app.notify("Saved to your commands.")
+
+            self.app.push_screen(Form(f"Save a command for {self.entry.command}",
+                                      [("command", "Command", self.entry.command + " "),
+                                       ("description", "What it does", "")]), done)
+        elif event.key in ("escape", "q", "enter"):
+            self.dismiss(None)
 
 
 class Form(ModalScreen[dict | None]):
@@ -218,27 +353,29 @@ class Workdesk(App[tuple | None]):
         self.finding_filter = "open"
         self.finding_text = ""
         self.health_data: dict | None = None
+        self.quit_pressed_at = float("-inf")
+        self.stay_in_content = False
 
     # ── layout ────────────────────────────────────────────────────────────────
     def compose(self) -> ComposeResult:
         yield Static("", id="top")
         with TabbedContent(initial="projects"):
             with TabPane("1 Projects", id="projects"):
-                yield DataTable(id="projects-table", cursor_type="row", zebra_stripes=True)
+                yield Table(id="projects-table", cursor_type="row", zebra_stripes=True)
             with TabPane("2 Scope", id="scope"):
                 with Horizontal():
-                    yield DataTable(id="scope-rules", cursor_type="row", zebra_stripes=True)
-                    yield DataTable(id="scope-log", cursor_type="row", zebra_stripes=True)
+                    yield Table(id="scope-rules", cursor_type="row", zebra_stripes=True)
+                    yield Table(id="scope-log", cursor_type="row", zebra_stripes=True)
             with TabPane("3 Findings", id="findings"):
-                yield DataTable(id="findings-table", cursor_type="row", zebra_stripes=True)
+                yield Table(id="findings-table", cursor_type="row", zebra_stripes=True)
                 with VerticalScroll(id="finding-detail", classes="pane"):
                     yield Static("", id="finding-text")
             with TabPane("4 Health", id="health"):
-                with VerticalScroll(id="health-view", classes="pane"):
+                with Pane(id="health-view", classes="pane"):
                     yield Static("loading…", id="health-text")
             with TabPane("5 Cheat sheet", id="cheatsheet"):
                 yield Input(placeholder="search: type words, Enter to go to the list", id="cheat-search")
-                yield DataTable(id="cheat-table", cursor_type="row", zebra_stripes=True)
+                yield Table(id="cheat-table", cursor_type="row", zebra_stripes=True)
         yield Static("", id="keys")
 
     def on_mount(self) -> None:
@@ -252,7 +389,8 @@ class Workdesk(App[tuple | None]):
         self.query_one("#health-view").border_title = "machine health"
         self.reload()
         self.load_health()
-        self.query_one("#projects-table", DataTable).focus()
+        self.focus_menu()
+        self.watch(self.screen, "focused", lambda _widget: self.draw_keys())
 
     # ── state ─────────────────────────────────────────────────────────────────
     @property
@@ -322,7 +460,11 @@ class Workdesk(App[tuple | None]):
 
     def draw_keys(self) -> None:
         t = Text()
-        for key, label in (*KEYS[self.tab], ("1-5", "tabs"), ("?", "help"), ("q", "quit")):
+        if self.on_menu:
+            keys = (("← →", "choose tab"), ("↓", "go into the tab"), ("1-5", "tabs"), ("?", "help"), ("q q", "quit"))
+        else:
+            keys = (("↑", "back to menu"), *KEYS[self.tab], ("?", "help"), ("q q", "quit"))
+        for key, label in keys:
             t.append(f" {key} ", style=f"bold {GREEN}")
             t.append(f"{label} ", style=GREY)
         self.query_one("#keys", Static).update(t)
@@ -413,7 +555,9 @@ class Workdesk(App[tuple | None]):
         entries = self.cheat_rows()
         rows = [(e.number, Text(e.category, style=TEAL), Text(e.command, style=TEXT),
                  Text(e.description, style=GREY)) for e in entries]
-        self._fill("#cheat-table", rows, f"cheat sheet · {len(rows)} · {cs.file_path()}")
+        tools = sum(e.line < 0 for e in entries)
+        self._fill("#cheat-table", rows, f"cheat sheet · {len(rows) - tools} own · {tools} installed "
+                                         f"{'tool' if tools == 1 else 'tools'} from the repository catalog")
 
     @work(thread=True, exclusive=True, group="health")
     def load_health(self) -> None:
@@ -434,14 +578,34 @@ class Workdesk(App[tuple | None]):
         self.draw_top()
 
     # ── events ────────────────────────────────────────────────────────────────
+    @property
+    def on_menu(self) -> bool:
+        """True while the focus is on the tab bar rather than inside a tab."""
+        return isinstance(self.focused, Tabs)
+
+    def focus_menu(self) -> None:
+        self.query_one(TabbedContent).query_one(Tabs).focus()
+
+    def focus_content(self) -> None:
+        target = {"projects": "#projects-table", "scope": "#scope-rules", "findings": "#findings-table",
+                  "health": "#health-view", "cheatsheet": "#cheat-table"}[self.tab]
+        self.query_one(target).focus()
+
     def go(self, tab: str) -> None:
+        """Switch tab, staying on the menu or inside the content, whichever the focus was on."""
+        self.stay_in_content = not self.on_menu
+        if self.tab == tab:
+            self.stay_in_content = False
+            return
         self.query_one(TabbedContent).active = tab
 
     def on_tabbed_content_tab_activated(self, _event: TabbedContent.TabActivated) -> None:
+        # Only pull the focus along when it was inside the old tab. Otherwise leave it alone: it is
+        # on the bar already, or the user has pressed Down in the meantime.
+        if self.stay_in_content:
+            self.focus_content()
+        self.stay_in_content = False
         self.draw_keys()
-        focus = {"projects": "#projects-table", "scope": "#scope-rules", "findings": "#findings-table",
-                 "health": "#health-view", "cheatsheet": "#cheat-table"}[self.tab]
-        self.query_one(focus).focus()
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         if event.data_table.id == "findings-table":
@@ -454,7 +618,7 @@ class Workdesk(App[tuple | None]):
         elif event.data_table.id == "cheat-table" and key:
             entry = next((e for e in cs.load() if str(e.number) == key), None)
             if entry:
-                self.exit(("print", entry.command))
+                self.push_screen(Details(entry))
 
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id == "cheat-search":
@@ -476,18 +640,27 @@ class Workdesk(App[tuple | None]):
         if key in "12345" and len(key) == 1:
             self.go(TABS[int(key) - 1])
         elif key == "q":
-            self.exit(None)
+            now = clock()
+            if now - self.quit_pressed_at <= QUIT_WINDOW:
+                self.exit(None)
+            else:
+                self.quit_pressed_at = now
+                self.notify("Press q again to quit.", title="workdesk", timeout=QUIT_WINDOW)
         elif key == "?":
             self.push_screen(Help())
         elif key == "r":
             self.reload()
             self.load_health()
             self.notify("Reloaded.", title="workdesk")
+        elif self.on_menu:
+            if key in ("down", "enter"):
+                self.focus_content()
+            else:
+                return                      # left and right are handled by the tab bar itself
         else:
             handler = getattr(self, f"keys_{self.tab}", None)
             if handler:
                 handler(key)
-                return
             return
         event.stop()
 
@@ -676,6 +849,11 @@ class Workdesk(App[tuple | None]):
             self.copy_to_clipboard(entry.command)
             self.notify(f"Copied: {entry.command}")
         elif key == "d":
+            if entry.line < 0:
+                self.notify(f"{entry.command} comes from the repository catalog; it disappears when the tool "
+                            "is uninstalled.", severity="warning", timeout=6)
+                return
+
             def done(yes: bool | None) -> None:
                 if yes:
                     cs.remove(entry.number)
@@ -688,11 +866,9 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] in ("-h", "--help"):
         print("workdesk: full-screen dashboard over project, scope, findings, health and cheatsheet.\n"
-              "Run it without arguments. Keys: 1-5 tabs, ? help, q quit.")
+              "Run it without arguments. Keys: 1-5 tabs, ? help, q twice to quit.")
         return 0
-    result = Workdesk().run()
-    if result and result[0] == "print":
-        print(result[1])
+    Workdesk().run()
     return 0
 
 

@@ -6,7 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import app as wd  # noqa: E402
-from textual.widgets import DataTable, Input, Static, TabbedContent  # noqa: E402
+from textual.widgets import DataTable, Input, Static, TabbedContent, Tabs  # noqa: E402
 
 NUCLEI = json.dumps({"template-id": "t1", "info": {"name": "Sample issue", "severity": "medium"},
                      "host": "https://example.com", "matched-at": "https://example.com/"})
@@ -19,6 +19,7 @@ def world(tmp_path, monkeypatch):
     sheet = tmp_path / "commands.txt"
     sheet.write_text("[Disk]\ndf -h  ## free space\ndu -sh *  ## sizes\n[Git]\ngit status -sb  ## short status\n")
     monkeypatch.setenv("CHEATSHEET", str(sheet))
+    monkeypatch.setenv("CHEATSHEET_CATALOG", "")
     monkeypatch.setattr(wd.hl, "collect", lambda: {"System": [(wd.hl.OK, "fine"), (wd.hl.WARN, "needs reboot")],
                                                    "Services": [(wd.hl.PROBLEM, "failed service: x")]})
     wd.pj.create("alpha", "example.com", "First")
@@ -75,7 +76,7 @@ async def test_tabs_projects_and_health(world):
         await pilot.press("x")
         await pilot.press("1")
         await pilot.pause(0.1)
-        await pilot.press("down", "enter")                    # second row: beta
+        await pilot.press("down", "down", "enter")            # into the tab, second row: beta
         await pilot.pause(0.2)
         assert wd.active_name() == "beta" and "beta" in str(app.query_one("#top", Static).render())
         await pilot.press("n")
@@ -98,7 +99,7 @@ async def test_scope_tab(world):
     app = wd.Workdesk()
     async with app.run_test(size=(160, 44)) as pilot:
         await pilot.pause(0.4)
-        await pilot.press("2")
+        await pilot.press("2", "down")
         await pilot.pause(0.1)
         assert rows(app, "#scope-rules") == 1 and rows(app, "#scope-log") == 2
         await pilot.press("a")
@@ -131,7 +132,7 @@ async def test_findings_tab(world):
     app = wd.Workdesk()
     async with app.run_test(size=(160, 44)) as pilot:
         await pilot.pause(0.4)
-        await pilot.press("3")
+        await pilot.press("3", "down")
         await pilot.pause(0.1)
         assert rows(app, "#findings-table") == 0
         await pilot.press("i")
@@ -172,7 +173,7 @@ async def test_cheatsheet_tab(world):
     app = wd.Workdesk()
     async with app.run_test(size=(160, 44)) as pilot:
         await pilot.pause(0.4)
-        await pilot.press("5")
+        await pilot.press("5", "down")
         await pilot.pause(0.1)
         assert rows(app, "#cheat-table") == 3
         await pilot.press("slash")
@@ -185,6 +186,104 @@ async def test_cheatsheet_tab(world):
         await pilot.pause(0.2)
         await fill(pilot, "git log", "history")
         assert "git log  ## history" in (world / "commands.txt").read_text()
-        await pilot.press("enter")
+        await pilot.press("enter")                              # details, without leaving the dashboard
         await pilot.pause(0.2)
-    assert app.return_value == ("print", "git status -sb")
+        assert isinstance(app.screen, wd.Details) and app.is_running
+        text = str(app.screen.query_one("#details-text", Static).render())
+        assert "git status -sb" in text and "short status" in text and "commands.txt, line" in text
+        await pilot.press("escape")
+        await pilot.pause(0.2)
+        assert not isinstance(app.screen, wd.Details) and app.is_running
+
+
+async def test_quit_needs_two_presses(world, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(wd, "clock", lambda: clock[0])
+    app = wd.Workdesk()
+    async with app.run_test(size=(160, 44)) as pilot:
+        await pilot.pause(0.4)
+        await pilot.press("q")
+        await pilot.pause(0.1)
+        assert app.is_running and app._exit is False
+        clock[0] += wd.QUIT_WINDOW + 1                 # too late: counts as a first press again
+        await pilot.press("q")
+        await pilot.pause(0.1)
+        assert app._exit is False
+        clock[0] += 0.5
+        await pilot.press("q")
+        await pilot.pause(0.1)
+        assert app._exit is True
+
+
+async def test_arrow_navigation(world):
+    app = wd.Workdesk()
+    async with app.run_test(size=(160, 44)) as pilot:
+        await pilot.pause(0.4)
+        tabs = app.query_one(TabbedContent)
+        assert isinstance(app.focused, Tabs) and tabs.active == "projects"     # starts on the top bar
+        await pilot.press("right", "right")
+        await pilot.pause(0.2)
+        assert tabs.active == "findings" and isinstance(app.focused, Tabs)     # focus stays on the bar
+        await pilot.press("left")
+        await pilot.pause(0.2)
+        assert tabs.active == "scope" and isinstance(app.focused, Tabs)
+        await pilot.press("a")                                                 # tab keys do nothing from the bar
+        await pilot.pause(0.2)
+        assert not isinstance(app.screen, wd.Form)
+        assert "choose tab" in str(app.query_one("#keys", Static).render())
+        await pilot.press("down")
+        await pilot.pause(0.2)
+        assert app.focused.id == "scope-rules"                                 # only Down moves into the tab
+        assert "back to menu" in str(app.query_one("#keys", Static).render())
+        await pilot.press("3")
+        await pilot.pause(0.2)
+        assert app.focused.id == "findings-table"                              # number keys keep you in the content
+        await pilot.press("1", "down")
+        await pilot.pause(0.2)
+        assert app.focused.id == "projects-table" and app.focused.cursor_row == 1
+        await pilot.press("up")
+        await pilot.pause(0.1)
+        assert app.focused.id == "projects-table" and app.focused.cursor_row == 0
+        await pilot.press("up")                                                # Up on the first row: back to the bar
+        await pilot.pause(0.2)
+        assert isinstance(app.focused, Tabs) and tabs.active == "projects"
+        await pilot.press("4", "down")
+        await pilot.pause(0.2)
+        assert app.focused.id == "health-view"
+        await pilot.press("up")
+        await pilot.pause(0.2)
+        assert isinstance(app.focused, Tabs) and tabs.active == "health"
+
+
+async def test_tool_details(world, monkeypatch):
+    help_text = "usage: demo [-h]\n\noptions:\n  -h, --help  show help\n  -x          extra\n"
+    monkeypatch.setattr(wd.cs, "tool_entries",
+                        lambda start=1: [wd.cs.Entry(start, "Tools · Web", "demo", "A demo tool", -1)])
+    monkeypatch.setattr(wd.cs, "tool_help", lambda _c: help_text)
+    monkeypatch.setattr(wd.cs, "find_tool", lambda _c: "/usr/bin/demo")
+    app = wd.Workdesk()
+    async with app.run_test(size=(160, 44)) as pilot:
+        await pilot.pause(0.4)
+        await pilot.press("5", "down")
+        await pilot.pause(0.1)
+        assert rows(app, "#cheat-table") == 4
+        await pilot.press("slash", *"demo", "enter", "enter")
+        await pilot.pause(0.5)
+        assert isinstance(app.screen, wd.Details)
+
+        def text():
+            return str(app.screen.query_one("#details-text", Static).render())
+
+        assert "A demo tool" in text() and "usage: demo [-h]" in text() and "none; a adds one" in text()
+        assert "-x" in text() and "extra" in text() and "options:" not in text()
+        await pilot.press("f")
+        await pilot.pause(0.1)
+        assert "options:" in text()                                 # the full help text
+        await pilot.press("a")
+        await pilot.pause(0.2)
+        await fill(pilot, "-x now", "run with extra")              # the field starts with "demo "
+        assert "demo -x now  ## run with extra" in (world / "commands.txt").read_text()
+        assert isinstance(app.screen, wd.Details) and "demo -x now" in text()
+        await pilot.press("escape")
+        await pilot.pause(0.2)
+        assert not isinstance(app.screen, wd.Details)
