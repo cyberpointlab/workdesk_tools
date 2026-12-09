@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -159,7 +160,96 @@ OPTION_LIMIT = 30
 
 
 def options(help_text: str) -> list[tuple[str, str]]:
-    """The option lines of a help text as (flags, short description), without banners and prose."""
+    """The option lines of a help text as (flags, short description), trimmed for display."""
+    return [(flags if len(flags) <= 28 else flags[:27] + "…", text if len(text) <= 64 else text[:63] + "…")
+            for flags, text in _option_lines(help_text)]
+
+
+@dataclass
+class Option:
+    """One option of a tool, ready to be put on a command line."""
+    flag: str              # the form to write, the long one when there is a choice: "--port"
+    takes_value: bool
+    placeholder: str       # what the help calls the value: "N", "FILE", "{info,warn,fail}"
+    joiner: str            # between flag and value: " " or "="
+    flags: str             # as the help shows it: "-p, --port N"
+    description: str
+
+
+def option_specs(help_text: str) -> list[Option]:
+    """The tool's options in a form the command builder can use."""
+    specs = []
+    for flags, text in _option_lines(help_text):
+        forms = []                                        # (flag, joiner, placeholder) per spelling
+        for part in re.split(r"(?:,\s*|\s*\|\s*)(?=-)", flags):   # only before the next spelling of the flag
+            m = re.match(r"(-{1,2}[A-Za-z0-9?][\w?.-]*)(?:(=|\s+|\[=)(.+))?$", part.strip())
+            if m:
+                forms.append((m.group(1), "=" if (m.group(2) or "").strip() in ("=", "[=") else " ",
+                              (m.group(3) or "").strip()))
+        if not forms:
+            continue
+        flag, joiner, _ = next((f for f in forms if f[0].startswith("--")), forms[0])
+        placeholder = next((p for _, _, p in forms if p), "")
+        if any(j == "=" and p for _, j, p in forms):
+            joiner = "=" if flag.startswith("--") else " "
+        specs.append(Option(flag, bool(placeholder), placeholder, joiner, flags, text))
+    return specs
+
+
+def build_command(tool: str, chosen: list[tuple[Option, str]], arguments: str = "") -> str:
+    """The command line for a tool: the chosen options with their values, then free arguments.
+
+    Values are quoted when they need it; arguments are taken as typed, so quote those yourself.
+    """
+    parts = [tool]
+    for option, value in chosen:
+        if option.takes_value and value != "":
+            quoted = shlex.quote(value)
+            parts.append(f"{option.flag}={quoted}" if option.joiner == "=" else f"{option.flag} {quoted}")
+        else:
+            parts.append(option.flag)
+    if arguments.strip():
+        parts.append(arguments.strip())
+    return " ".join(parts)
+
+
+def build_interactively(name: str, stdin=None, out=None) -> int:
+    """`cheatsheet build TOOL`: pick options by number, fill in values, optionally save the result."""
+    out = out or sys.stdout
+    stdin = stdin or sys.stdin
+    if not find_tool(name):
+        print(f"cheatsheet: '{name}' is not an installed tool", file=sys.stderr)
+        return 1
+    specs = option_specs(tool_help(name))
+
+    def ask(question: str) -> str:
+        print(question, end="", file=out, flush=True)
+        return stdin.readline().strip()
+
+    width = min(max((len(o.flags) for o in specs), default=0), 34)
+    for i, o in enumerate(specs, 1):
+        print(f"{colour(f'{i:>3}', '90', out)}  {o.flags[:34].ljust(width)}  {colour(o.description[:70], '90', out)}", file=out)
+    if not specs:
+        print(colour("  no options found in the tool's help; you can still type arguments", "90", out), file=out)
+    picked = []
+    for token in ask("\noptions (numbers, separated by spaces): ").replace(",", " ").split():
+        if token.isdigit() and 1 <= int(token) <= len(specs):
+            option = specs[int(token) - 1]
+            picked.append((option, ask(f"  {option.flag} {option.placeholder}: ") if option.takes_value else ""))
+        else:
+            print(f"  skipped '{token}': not a number from the list", file=out)
+    command = build_command(name, picked, ask("arguments (target, files…): "))
+    print(f"\n{colour(command, '1;32', out)}", file=out)
+    description = ask("save it? description (empty = do not save): ")
+    if description:
+        tool = next((e for e in load() if e.line < 0 and e.command == name), None)
+        add(command, description, tool.category.removeprefix(TOOLS_PREFIX) if tool else DEFAULT_CATEGORY)
+        print("Saved to your commands.", file=out)
+    return 0
+
+
+def _option_lines(help_text: str) -> list[tuple[str, str]]:
+    """(flags, description) for every option line of a help text, untrimmed, without banners and prose."""
     lines = help_text.splitlines()
     found, seen = [], set()
     for i, raw in enumerate(lines):
@@ -178,7 +268,7 @@ def options(help_text: str) -> list[tuple[str, str]]:
             continue
         seen.add(flags)
         text = re.split(r"(?<=[A-Za-z0-9)])\. ", text, maxsplit=1)[0].rstrip(".")
-        found.append((flags if len(flags) <= 28 else flags[:27] + "…", text if len(text) <= 64 else text[:63] + "…"))
+        found.append((flags, text))
     return found
 
 
@@ -319,7 +409,7 @@ def pick(entries: list[Entry], stdin=None) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    subcommands = ("list", "add", "remove", "edit", "pick", "tool", "zsh", "path")
+    subcommands = ("list", "add", "remove", "edit", "pick", "tool", "build", "zsh", "path")
     if not argv or (argv[0] not in subcommands and argv[0] not in ("-h", "--help")):
         argv = ["list", *argv]              # `cheatsheet disk` = search
     p = argparse.ArgumentParser(prog="cheatsheet", description="Your commands in one place. "
@@ -339,6 +429,8 @@ def main(argv: list[str] | None = None) -> int:
     x = sp.add_parser("tool", help="one tool: what it is, your saved commands for it, and its options")
     x.add_argument("name")
     x.add_argument("--full", action="store_true", help="the tool's complete help text instead of the option list")
+    x = sp.add_parser("build", help="put a command together from a tool's options, step by step")
+    x.add_argument("name")
     sp.add_parser("edit", help="open the file in the editor")
     sp.add_parser("zsh", help="print the zsh snippet (Ctrl-x s key)")
     sp.add_parser("path", help="where the commands file is")
@@ -373,6 +465,8 @@ def main(argv: list[str] | None = None) -> int:
         print(file_path())
     elif a.action == "tool":
         return print_tool(a.name, a.full)
+    elif a.action == "build":
+        return build_interactively(a.name)
     return 0
 
 

@@ -84,7 +84,9 @@ One screen over the workdesk tools. Everything here can also be done with the co
                the actions use other keys: + add, Del delete, Ctrl-y copy, and q does not quit
                from inside this tab (go up to the bar first).
                Enter opens an entry. For a tool: your saved commands for it and its options,
-               read from the tool itself. a saves a command for it, f shows the full help.
+               read from the tool itself. b builds a command: tick options, fill in values,
+               the project's target is filled in for you; then p puts it on your prompt or
+               s saves it. a saves a command you type yourself, f shows the full help.
                Ctrl-p (p inside an entry) closes the dashboard and puts the command on your
                shell prompt, ready to edit and run.
   [b]Tools[/]        The repository catalog: i install, u upgrade, U upgrade everything, d remove.
@@ -246,7 +248,7 @@ class Details(ModalScreen[None]):
                 t.append(f"  {o.command}", style=TEXT)
                 t.append(f"   # {o.description}\n" if o.description else "\n", style=GREY)
             if not own:
-                t.append("  none; a adds one\n", style=GREY)
+                t.append("  none; b builds one from the options, a lets you type one\n", style=GREY)
             t.append("\nHELP\n" if self.full else "\nOPTIONS\n", style=f"bold {TEXT}")
             if self.help_text is None:
                 t.append("  asking the tool…\n", style=GREY)
@@ -264,7 +266,7 @@ class Details(ModalScreen[None]):
                 elif len(opts) > cs.OPTION_LIMIT:
                     t.append(f"  {len(opts) - cs.OPTION_LIMIT} more; f shows the full help\n", style=GREY)
         t.append("\n")
-        keys = [("p", "to prompt"), ("y", "copy")] + ([("a", "add a command"), ("f", "options / full help"), ("↑ ↓", "scroll")]
+        keys = [("p", "to prompt"), ("y", "copy")] + ([("b", "build a command"), ("a", "type one"), ("f", "options / full help"), ("↑ ↓", "scroll")]
                                   if self.is_tool else []) + [("Esc", "close")]
         for key, label in keys:
             t.append(f"{key} ", style=f"bold {GREEN}")
@@ -283,6 +285,18 @@ class Details(ModalScreen[None]):
             self.app.notify(f"Copied: {self.entry.command}")
         elif event.key == "p":
             self.app.exit(("prompt", self.entry.command + (" " if self.is_tool else "")))
+        elif event.key == "b" and self.is_tool:
+            if self.help_text is None:
+                self.app.notify("Still asking the tool for its options; try again in a moment.")
+                return
+            folder = self.app.folder()
+            target = pj.read_meta(folder).get("target", "") if folder else ""
+
+            def closed(_result) -> None:
+                if self.is_attached:
+                    self.query_one("#details-text", Static).update(self.text())
+
+            self.app.push_screen(Builder(self.entry, self.help_text, target), closed)
         elif event.key == "f" and self.is_tool:
             self.full = not self.full
             self.query_one("#details-text", Static).update(self.text())
@@ -300,6 +314,140 @@ class Details(ModalScreen[None]):
                                       [("command", "Command", self.entry.command + " "),
                                        ("description", "What it does", "")]), done)
         elif event.key in ("escape", "q", "enter"):
+            self.dismiss(None)
+
+
+class Builder(ModalScreen[None]):
+    """Put a command together for one tool: tick options, fill in values, add the target."""
+    DEFAULT_CSS = """
+    Builder { align: center middle; }
+    Builder > Vertical { width: 120; height: 90%; padding: 0 1; border: thick #2e7d32; background: #0f161d; }
+    #builder-preview { height: auto; padding: 1 1; background: #0b1016; }
+    #builder-table { height: 1fr; }
+    #builder-keys { height: 1; color: #607d8b; }
+    """
+
+    def __init__(self, entry, help_text: str, target: str = "") -> None:
+        super().__init__()
+        self.entry = entry
+        self.specs = cs.option_specs(help_text)
+        self.values: dict[int, str] = {}        # index of a chosen option -> its value ("" when it takes none)
+        self.arguments = target                 # starts with the active project's target
+        self.through_scope = False
+
+    def compose(self) -> ComposeResult:
+        with Vertical():
+            yield Static("", id="builder-preview")
+            yield DataTable(id="builder-table", cursor_type="row", zebra_stripes=True)
+            yield Static("", id="builder-keys")
+
+    def on_mount(self) -> None:
+        table = self.query_one("#builder-table", DataTable)
+        table.add_columns("", "OPTION", "VALUE", "WHAT IT DOES")
+        table.border_title = f"options of {self.entry.command} · {len(self.specs)}" + (
+            "" if self.specs else " · none found in its help; a adds arguments")
+        for i, o in enumerate(self.specs):
+            table.add_row(Text("[ ]", style=GREY), Text(o.flags[:34], style=TEXT), Text(o.placeholder[:24], style=GREY),
+                          Text(o.description[:70], style=GREY), key=str(i))
+        keys = Text()
+        for key, label in (("Space", "tick"), ("Enter", "value"), ("a", "arguments"), ("o", "through scope run"),
+                           ("p", "to prompt"), ("s", "save"), ("y", "copy"), ("Esc", "close")):
+            keys.append(f"{key} ", style=f"bold {GREEN}")
+            keys.append(f"{label}  ", style=GREY)
+        self.query_one("#builder-keys", Static).update(keys)
+        self.redraw()
+        table.focus()
+
+    def command(self) -> str:
+        chosen = [(self.specs[i], self.values[i]) for i in sorted(self.values)]
+        built = cs.build_command(self.entry.command, chosen, self.arguments)
+        return f"scope run -- {built}" if self.through_scope else built
+
+    def redraw(self) -> None:
+        table = self.query_one("#builder-table", DataTable)
+        columns = list(table.columns)
+        for i, o in enumerate(self.specs):
+            on = i in self.values
+            table.update_cell(str(i), columns[0], Text("[x]" if on else "[ ]", style=f"bold {GREEN}" if on else GREY))
+            value = self.values.get(i, "")
+            table.update_cell(str(i), columns[2], Text((value if on else o.placeholder)[:24], style=YELLOW if on else GREY))
+        t = Text()
+        t.append("$ ", style=GREY)
+        t.append(self.command(), style=f"bold {GREEN}")
+        if not self.arguments:
+            t.append("\n  no arguments yet: press a to add the target", style=GREY)
+        self.query_one("#builder-preview", Static).update(t)
+
+    def current(self) -> int | None:
+        table = self.query_one("#builder-table", DataTable)
+        if not table.row_count:
+            return None
+        return int(table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value)
+
+    def ask_value(self, i: int) -> None:
+        option = self.specs[i]
+
+        def done(values: dict | None) -> None:
+            if values is not None:
+                self.values[i] = values["value"]
+                self.redraw()
+
+        self.app.push_screen(Form(f"Value for {option.flag}", [("value", option.placeholder or "value",
+                                                              self.values.get(i, ""))]), done)
+
+    def toggle(self, i: int) -> None:
+        if i in self.values:
+            del self.values[i]
+            self.redraw()
+        elif self.specs[i].takes_value:
+            self.ask_value(i)
+        else:
+            self.values[i] = ""
+            self.redraw()
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        event.stop()
+        i = int(event.row_key.value)
+        if self.specs[i].takes_value:
+            self.ask_value(i)                    # Enter: set or change the value
+        else:
+            self.toggle(i)
+
+    def on_key(self, event: events.Key) -> None:
+        key = event.character if event.character and event.character.isprintable() else event.key
+        if key in ("up", "down", "pageup", "pagedown", "home", "end", "enter", "tab", "shift+tab"):
+            return                               # the table handles these
+        event.stop()
+        i = self.current()
+        if key == " " and i is not None:
+            self.toggle(i)
+        elif key == "a":
+            def done(values: dict | None) -> None:
+                if values is not None:
+                    self.arguments = values["arguments"]
+                    self.redraw()
+
+            self.app.push_screen(Form("Arguments", [("arguments", "Target, files and anything else that goes "
+                                                     "after the options", self.arguments)]), done)
+        elif key == "o":
+            self.through_scope = not self.through_scope
+            self.redraw()
+        elif key == "y":
+            self.app.copy_to_clipboard(self.command())
+            self.app.notify(f"Copied: {self.command()}")
+        elif key == "p":
+            self.app.exit(("prompt", self.command()))
+        elif key == "s":
+            command = self.command()
+
+            def done(values: dict | None) -> None:
+                if values is not None:
+                    cs.add(command, values["description"], self.entry.category.removeprefix(cs.TOOLS_PREFIX))
+                    self.app.load_cheatsheet()
+                    self.app.notify(f"Saved: {command}")
+
+            self.app.push_screen(Form("Save this command", [("description", "What it does", "")]), done)
+        elif key in ("escape", "q"):
             self.dismiss(None)
 
 
@@ -816,7 +964,9 @@ class Workdesk(App[tuple | None]):
         if self.tab == "cheatsheet" and not self.on_menu:
             # inside the cheat sheet, typing searches: letters go straight to the search field
             search = self.query_one("#cheat-search", Input)
-            if len(key) == 1 and (key.isalpha() or key in "/-_."):
+            # A search starts with a letter. Once one is under way every printable key belongs to it,
+            # including spaces and digits typed faster than the focus moves into the field.
+            if len(key) == 1 and (key.isalpha() or key in "/-_." or (search.value and key.isprintable() and key != "+")):
                 search.focus()
                 if key != "/":
                     search.value += key

@@ -120,6 +120,10 @@ and its options. The options are read from the tool's own `--help` at that momen
 flag and one-line description; `--full` prints the complete help. A saved command belongs to a
 tool when it calls it, so `cheatsheet add "NAME …" -d "what it does"` is all it takes.
 
+`cheatsheet build NAME` puts a command together step by step: it lists the tool's options with
+numbers, you pick the ones you want, it asks for the value of each option that needs one and for
+the arguments, then shows the finished command and offers to save it.
+
 - `cheatsheet` prints everything, `cheatsheet word…` searches (all words must match)
 - `cheatsheet add "command" -d description -c category`, `cheatsheet remove NUMBER`, `cheatsheet edit`
 - in zsh `Ctrl-x` then `s` opens the picker and inserts the command into the line without
@@ -141,11 +145,17 @@ environment.
 | 2 Scope | `a` add, `x` exclude, `d` delete an entry, `c` check a target; the right pane is the `scope run` log |
 | 3 Findings | `c` confirmed, `p` false positive, `x` fixed, `k` accepted, `n` new; `[` `]` severity; `e` note; `i` import (warns about targets outside the scope); `t` attach evidence; `w` write the report; `f` filter; `/` search |
 | 4 Health | the machine overview, starting with what changed since the last earlier day; `r` refreshes |
-| 5 Cheat sheet | start typing to search, `↑` `↓` move through the results while you type, `Esc` clears; `Enter` opens an entry (for a tool: your commands for it and its options; `a` saves a command, `f` full help); `+` add, `Del` delete, `Ctrl-y` copy, `Ctrl-p` put the command on the shell prompt |
+| 5 Cheat sheet | start typing to search, `↑` `↓` move through the results while you type, `Esc` clears; `Enter` opens an entry (for a tool: your commands for it and its options; `b` builds a command, `a` saves one you type, `f` full help); `+` add, `Del` delete, `Ctrl-y` copy, `Ctrl-p` put the command on the shell prompt |
 | 6 Tools | the `repository` catalog: `i` install, `u` upgrade, `U` upgrade everything, `d` remove, `f` filter, `/` search; every action shows the exact command and waits for `y` |
 
 The dashboard starts with the focus on the tab bar: `←` `→` choose a tab and the focus stays on the
 bar, `↓` goes into the tab, and `↑` on the first row returns to the bar. The keys in the table above
 work once you are inside a tab. `1`-`6` switch tabs from anywhere, `?` shows help, pressing `q`
 twice quits. Scope and Findings always show the active project.
+
+The command builder (`b` on a tool's entry) lists the tool's options: `Space` ticks one, and an
+option that needs a value asks for it (`Enter` changes it later). The active project's target is
+already filled in as the argument; `a` edits it. `o` wraps the command in `scope run --`. The
+finished command is always shown at the top; `p` puts it on your shell prompt, `s` saves it to
+your commands for that tool, `y` copies it.
 Tests: `cd dashboard && uv run --frozen pytest`.

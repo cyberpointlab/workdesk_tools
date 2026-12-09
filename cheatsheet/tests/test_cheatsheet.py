@@ -169,3 +169,46 @@ def test_help_never_hangs(tmp_path, monkeypatch):
     slow.chmod(0o755)
     monkeypatch.setattr(s, "find_tool", lambda n: str(slow))
     assert s.tool_help("slow", timeout=0.5) == "started"
+
+
+def test_option_specs_and_build_command():
+    text = """options:
+  -h, --help            show help
+  -p, --port N          the port
+  -o FILE, --output FILE
+                        where to write
+  --input-file=FILE, -i  read targets from a file
+  -l, --level {info,warn,fail}
+                        minimum level
+  -iL <inputfilename>   input from a list
+  -v                    verbose
+"""
+    specs = {o.flag: o for o in s.option_specs(text)}
+    assert list(specs) == ["--help", "--port", "--output", "--input-file", "--level", "-iL", "-v"]
+    assert not specs["--help"].takes_value and not specs["-v"].takes_value
+    assert (specs["--port"].placeholder, specs["--port"].joiner) == ("N", " ")
+    assert (specs["--output"].placeholder, specs["--input-file"].joiner) == ("FILE", "=")
+    assert specs["--level"].placeholder == "{info,warn,fail}" and specs["-iL"].placeholder == "<inputfilename>"
+    chosen = [(specs["-v"], ""), (specs["--port"], "8443"), (specs["--output"], "my file.txt"),
+              (specs["--input-file"], "t.txt"), (specs["--level"], "")]
+    assert s.build_command("demo", chosen, " example.com ") == \
+        "demo -v --port 8443 --output 'my file.txt' --input-file=t.txt --level example.com"
+    assert s.build_command("demo", []) == "demo"
+
+
+def test_build_interactively(sheet, tmp_path, monkeypatch):
+    import io
+    tool = tmp_path / "demo"
+    tool.write_text("#!/bin/sh\ncat <<'X'\n" + HELP + "X\n")
+    tool.chmod(0o755)
+    monkeypatch.setattr(s, "find_tool", lambda n: str(tool) if n == "demo" else None)
+    out = io.StringIO()
+    answers = io.StringIO("2 5 99 x\nout.txt\nexample.com\nquiet run to a file\n")
+    assert s.build_interactively("demo", answers, out) == 0
+    shown = out.getvalue()
+    assert "demo --output out.txt -v example.com" in shown and "skipped '99'" in shown and "Saved" in shown
+    assert "demo --output out.txt -v example.com  ## quiet run to a file" in sheet.read_text()
+    out = io.StringIO()
+    assert s.build_interactively("demo", io.StringIO("\n\n\n"), out) == 0     # nothing chosen, not saved
+    assert sheet.read_text().count("demo") == 1
+    assert s.build_interactively("missing", io.StringIO(""), io.StringIO()) == 1

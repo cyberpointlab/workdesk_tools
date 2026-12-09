@@ -22,6 +22,8 @@ sudo reboot  ## reboot
 [Tools on the machine]
 repository  ## tool browser: i install, u upgrade, d remove
 repository ls -m  ## tools from the catalogue that are missing
+cheatsheet tool nmap  ## one tool: your saved commands for it and its options
+cheatsheet build nmap  ## put a command together from the tool's options, step by step
 repository info nuclei  ## details of one tool
 cd ~/tooling_custom/attack_monitor && ./attackmon status  ## attack sensor status
 
@@ -57,3 +59,6 @@ git -C ~/dotfiles pull  ## pull the latest settings
 [tmux]
 tmux ls  ## open sessions
 tmux attach -t name  ## attach to a session
+
+[Network and ports]
+nmap 55  ## n

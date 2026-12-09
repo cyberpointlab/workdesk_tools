@@ -340,7 +340,7 @@ async def test_tool_details(world, monkeypatch):
         def text():
             return str(app.screen.query_one("#details-text", Static).render())
 
-        assert "A demo tool" in text() and "usage: demo [-h]" in text() and "none; a adds one" in text()
+        assert "A demo tool" in text() and "usage: demo [-h]" in text() and "b builds one" in text()
         assert "-x" in text() and "extra" in text() and "options:" not in text()
         await pilot.press("f")
         await pilot.pause(0.1)
@@ -485,3 +485,67 @@ async def test_send_to_prompt(world, monkeypatch, capsys):
     monkeypatch.delenv("WORKDESK_PROMPT_FILE")
     wd.hand_over("du -sh *")
     assert capsys.readouterr().out == "du -sh *\n"
+
+
+async def test_command_builder(world, monkeypatch):
+    help_text = ("usage: demo [-h]\n\noptions:\n  -v, --verbose   more output\n"
+                 "  -p, --port N    the port\n  -o, --output FILE  where to write\n")
+    monkeypatch.setattr(wd.cs, "tool_entries",
+                        lambda start=1: [wd.cs.Entry(start, "Tools · Web", "demo", "A demo tool", -1)])
+    monkeypatch.setattr(wd.cs, "tool_help", lambda _c: help_text)
+    monkeypatch.setattr(wd.cs, "find_tool", lambda _c: "/usr/bin/demo")
+    app = wd.Workdesk()
+    async with app.run_test(size=(170, 46)) as pilot:
+        await pilot.pause(0.4)
+        await pilot.press("5", "down", *"demo", "enter")
+        await pilot.pause(0.5)
+        await pilot.press("b")
+        await pilot.pause(0.3)
+        builder = app.screen
+        assert isinstance(builder, wd.Builder)
+        assert builder.command() == "demo example.com"              # the active project's target is filled in
+        await pilot.press("space")                                   # -v: no value, just ticked
+        await pilot.pause(0.1)
+        assert builder.command() == "demo --verbose example.com"
+        await pilot.press("down", "space")                           # --port asks for its value
+        await pilot.pause(0.2)
+        assert isinstance(app.screen, wd.Form)
+        await fill(pilot, "8443")
+        assert builder.command() == "demo --verbose --port 8443 example.com"
+        await pilot.press("enter")                                   # Enter on a ticked option: change the value
+        await pilot.pause(0.2)
+        await pilot.press("backspace", "backspace", "backspace", "backspace")
+        await fill(pilot, "9000")
+        assert builder.command() == "demo --verbose --port 9000 example.com"
+        await pilot.press("up", "space")                             # untick -v
+        await pilot.pause(0.1)
+        await pilot.press("a")
+        await pilot.pause(0.2)
+        await fill(pilot, "/login")                                  # appended to the prefilled target
+        await pilot.press("o")
+        await pilot.pause(0.1)
+        assert builder.command() == "scope run -- demo --port 9000 example.com/login"
+        await pilot.press("s")
+        await pilot.pause(0.2)
+        await fill(pilot, "login page on 9000")
+        saved = (world / "commands.txt").read_text()
+        assert "scope run -- demo --port 9000 example.com/login  ## login page on 9000" in saved
+        await pilot.press("p")
+        await pilot.pause(0.2)
+    assert app.return_value == ("prompt", "scope run -- demo --port 9000 example.com/login")
+
+
+async def test_fast_typing_keeps_spaces_and_digits(world):
+    app = wd.Workdesk()
+    async with app.run_test(size=(160, 44)) as pilot:
+        await pilot.pause(0.4)
+        await pilot.press("5", "down")
+        await pilot.pause(0.2)
+        table = app.query_one("#cheat-table", DataTable)
+        search = app.query_one("#cheat-search", wd.Search)
+        for key in ("d", "space", "2", "h"):                     # as if typed before the focus has moved
+            table.focus()
+            await pilot.pause(0.05)
+            await pilot.press(key)
+        await pilot.pause(0.1)
+        assert search.value == "d 2h" and app.query_one(TabbedContent).active == "cheatsheet"
