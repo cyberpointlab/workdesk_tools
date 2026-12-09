@@ -121,6 +121,12 @@ description = "Metadata from files and images"
 method = "apt"
 package = "libimage-exiftool-perl"
 
+["Reconnaissance".shodan]
+description = "Shodan search from the command line: hosts, open ports and services seen from the internet"
+method = "pipx"
+package = "shodan"
+note = "Needs an API key once: shodan init YOUR_API_KEY. If it fails with 'No module named pkg_resources', run: pipx inject shodan 'setuptools<81'"
+
 # ───────────────────────────── Web ─────────────────────────────
 ["Web".nuclei]
 description = "Template-based checks for known vulnerabilities and misconfigurations"
