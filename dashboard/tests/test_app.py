@@ -129,7 +129,7 @@ async def test_scope_tab(world):
         json.dumps({"time": "2026-12-08T10:00:00+00:00", "command": "echo a", "outcome": "ran", "exit_code": 0})
         + "\n" + json.dumps({"time": "2026-12-08T10:01:00+00:00", "command": "echo b", "outcome": "refused"}) + "\n")
     app = wd.Workdesk()
-    async with app.run_test(size=(160, 44)) as pilot:
+    async with app.run_test(size=(160, 44), notifications=True) as pilot:
         await pilot.pause(0.4)
         await pilot.press("2", "down")
         await pilot.pause(0.1)
@@ -138,7 +138,7 @@ async def test_scope_tab(world):
         await pilot.pause(0.2)
         await fill(pilot, "*.example.com 10.0.0.0/24")
         assert rows(app, "#scope-rules") == 3
-        await pilot.press("x")
+        await pilot.press("X")                                  # capital: add an exclusion by typing it
         await pilot.pause(0.2)
         await fill(pilot, "10.0.0.9")
         path = world / "projects" / "alpha" / "scope.txt"
@@ -147,17 +147,39 @@ async def test_scope_tab(world):
         await pilot.pause(0.2)
         await fill(pilot, "nonsense")                          # invalid: nothing added
         assert rows(app, "#scope-rules") == 4
-        await pilot.press("d")
+        table = app.query_one("#scope-rules", DataTable)
+
+        def entries():
+            return [(e, v) for _, e, v in wd.scope_entries(path)]
+
+        assert entries()[0] == (False, "example.com") and table.cursor_row == 0
+        await pilot.press("c")                                  # checks the selected entry, no question asked
         await pilot.pause(0.2)
-        assert isinstance(app.screen, wd.Confirm)
-        await pilot.press("n")
-        await pilot.pause(0.1)
-        assert rows(app, "#scope-rules") == 4
-        await pilot.press("d")
+        assert not isinstance(app.screen, wd.Form)
+        assert any("example.com: IN SCOPE" in n.message for n in app._notifications)
+        await pilot.press("x")                                  # excludes it at once
         await pilot.pause(0.2)
-        await pilot.press("y")
+        assert entries()[0] == (True, "example.com") and not isinstance(app.screen, wd.Form)
+        await pilot.press("c")
         await pilot.pause(0.2)
-        assert rows(app, "#scope-rules") == 3 and "example.com\n" not in path.read_text().replace("*.example.com", "")
+        assert any("example.com: OUT OF SCOPE" in n.message for n in app._notifications)
+        await pilot.press("x")                                  # and allows it again
+        await pilot.pause(0.2)
+        assert entries()[0] == (False, "example.com") and table.cursor_row == 0
+        await pilot.press("down", "d")                          # deletes the second entry without asking
+        await pilot.pause(0.2)
+        assert not isinstance(app.screen, wd.Confirm)
+        assert [v for _, v in entries()] == ["example.com", "10.0.0.0/24", "10.0.0.9"] and table.cursor_row == 1
+        await pilot.press("u")                                  # undo puts it back where it was
+        await pilot.pause(0.2)
+        assert [v for _, v in entries()] == ["example.com", "*.example.com", "10.0.0.0/24", "10.0.0.9"]
+        await pilot.press("u")
+        await pilot.pause(0.2)
+        assert rows(app, "#scope-rules") == 4                   # nothing more to undo
+        await pilot.press("C")
+        await pilot.pause(0.2)
+        await fill(pilot, "elsewhere.net")
+        assert any("elsewhere.net: OUT OF SCOPE" in n.message for n in app._notifications)
 
 
 async def test_findings_tab(world):

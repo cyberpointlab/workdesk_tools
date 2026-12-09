@@ -53,7 +53,8 @@ clock = time.monotonic   # replaced in tests
 STATUS_KEYS = {"n": "new", "c": "confirmed", "p": "false-positive", "x": "fixed", "k": "accepted"}
 KEYS = {
     "projects": (("Enter", "make active"), ("n", "new project"), ("z", "archive and close / reopen")),
-    "scope": (("a", "add"), ("x", "exclude"), ("d", "delete entry"), ("c", "check a target")),
+    "scope": (("x", "exclude / allow"), ("d", "delete"), ("c", "check"), ("u", "undo delete"), ("a", "add"),
+              ("X", "add exclusion"), ("C", "check another target")),
     "findings": (("f", "filter"), ("/", "search"), ("c", "confirmed"), ("p", "false positive"), ("x", "fixed"),
                  ("k", "accepted"), ("n", "new"), ("[ ]", "severity"), ("e", "note"), ("i", "import"),
                  ("t", "attach evidence"), ("w", "write report")),
@@ -75,7 +76,9 @@ One screen over the workdesk tools. Everything here can also be done with the co
 [b {GREEN}]TABS[/]
   [b]Projects[/]     Enter makes a project active; Scope and Findings always show the active one.
   [b]Scope[/]        Allowed targets and exclusions of the active project, and the log of
-               commands run through `scope run`.
+               commands run through `scope run`. x, d and c act at once on the selected entry:
+               x flips it between allowed and excluded, d deletes it (u brings it back),
+               c says whether it is in scope. a, X and C ask for a new value instead.
   [b]Findings[/]     Status keys: c confirmed, p false positive, x fixed, k accepted risk, n new.
                [ and ] lower and raise the severity. w writes the report (Markdown and HTML).
   [b]Health[/]       Machine overview. Read-only.
@@ -115,10 +118,29 @@ def scope_add(path: Path, value: str, excluded: bool) -> str:
     return value
 
 
-def scope_delete(path: Path, line_index: int) -> None:
+def scope_delete(path: Path, line_index: int) -> str:
+    """Remove one line; returns it so the removal can be undone."""
     lines = path.read_text().splitlines()
-    del lines[line_index]
+    removed = lines.pop(line_index)
     path.write_text("\n".join(lines) + ("\n" if lines else ""))
+    return removed
+
+
+def scope_restore(path: Path, line_index: int, line: str) -> None:
+    lines = path.read_text().splitlines() if path.exists() else []
+    lines.insert(min(line_index, len(lines)), line)
+    path.write_text("\n".join(lines) + "\n")
+
+
+def scope_toggle(path: Path, line_index: int) -> bool:
+    """Flip one rule between allowed and excluded, keeping any comment. Returns True if it is now excluded."""
+    lines = path.read_text().splitlines()
+    line = lines[line_index]
+    stripped = line.lstrip()
+    excluded = not stripped.startswith("!")
+    lines[line_index] = "!" + stripped if excluded else stripped.lstrip("! ")
+    path.write_text("\n".join(lines) + "\n")
+    return excluded
 
 
 def read_log(path: Path, limit: int = 200) -> list[dict]:
@@ -557,6 +579,7 @@ class Workdesk(App[tuple | None]):
         self.snapshot = None
         self.tools_filter = "all"
         self.tools_text = ""
+        self.scope_undo: tuple[Path, int, str] | None = None     # the last deleted scope line
 
     # ── layout ────────────────────────────────────────────────────────────────
     def compose(self) -> ComposeResult:
@@ -1072,8 +1095,20 @@ class Workdesk(App[tuple | None]):
             self.notify("No active project. Pick one on the Projects tab.", severity="warning")
             return
         path = folder / "scope.txt"
-        if key in ("a", "x"):
-            excluded = key == "x"
+        table = self.query_one("#scope-rules", DataTable)
+
+        def report(target: str) -> None:
+            try:
+                ok, reason = sc.check(target, sc.parse(path.read_text() if path.exists() else ""))
+            except ValueError as e:
+                self.notify(str(e), severity="error")
+                return
+            self.notify(f"{target}: {'IN SCOPE' if ok else 'OUT OF SCOPE'} ({reason})", title="scope",
+                        severity="information" if ok else "error", timeout=8)
+
+        # keys that ask for a new value
+        if key in ("a", "X"):
+            excluded = key == "X"
 
             def done(values: dict | None) -> None:
                 added = []
@@ -1088,32 +1123,46 @@ class Workdesk(App[tuple | None]):
 
             self.push_screen(Form("Exclude from scope" if excluded else "Add to scope",
                                   [("value", "Domain, *.domain, IP or range (several separated by spaces)", "")]), done)
-        elif key == "d":
-            line = self.selected("#scope-rules")
-            if line is None:
-                return
-            value = next((v for i, _, v in scope_entries(path) if str(i) == line), "")
-
-            def done(yes: bool | None) -> None:
-                if yes:
-                    scope_delete(path, int(line))
-                    self.load_scope()
-
-            self.push_screen(Confirm(f"Delete the scope entry {value}?"), done)
-        elif key == "c":
+            return
+        if key == "C":
             def done(values: dict | None) -> None:
-                target = (values or {}).get("value", "")
-                if not target:
-                    return
-                try:
-                    ok, reason = sc.check(target, sc.parse(path.read_text() if path.exists() else ""))
-                except ValueError as e:
-                    self.notify(str(e), severity="error")
-                    return
-                self.notify(f"{target}: {'IN SCOPE' if ok else 'OUT OF SCOPE'} ({reason})",
-                            severity="information" if ok else "error", timeout=8)
+                if (values or {}).get("value"):
+                    report(values["value"])
 
             self.push_screen(Form("Check a target", [("value", "URL, host, IP or range", "")]), done)
+            return
+        if key == "u":
+            if self.scope_undo is None or self.scope_undo[0] != path:
+                self.notify("Nothing to undo.")
+                return
+            _, index, line = self.scope_undo
+            scope_restore(path, index, line)
+            self.scope_undo = None
+            self.load_scope()
+            self.notify(f"Restored: {line.strip()}")
+            return
+
+        # keys that act at once on the selected entry
+        line = self.selected("#scope-rules")
+        entry = next(((i, e, v) for i, e, v in scope_entries(path) if str(i) == line), None)
+        if entry is None:
+            if key in ("x", "d", "c"):
+                self.notify("No scope entry selected; a adds one.")
+            return
+        index, excluded, value = entry
+        if key == "x":
+            now_excluded = scope_toggle(path, index)
+            self.load_scope()
+            self.notify(f"{value}: now {'EXCLUDED' if now_excluded else 'allowed'}")
+        elif key == "d":
+            row = table.cursor_row
+            self.scope_undo = (path, index, scope_delete(path, index))
+            self.load_scope()
+            if table.row_count:
+                table.move_cursor(row=min(row, table.row_count - 1))
+            self.notify(f"Deleted: {value}   (u brings it back)")
+        elif key == "c":
+            report(value)
 
     # ── findings ──────────────────────────────────────────────────────────────
     def _update_finding(self, finding_id: str, column: str, value: str) -> None:

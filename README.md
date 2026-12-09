@@ -151,7 +151,7 @@ environment.
 | Tab | What you can do |
 |---|---|
 | 1 Projects | `Enter` makes a project active, `n` creates one, `z` archives and closes it (or reopens a closed one) |
-| 2 Scope | `a` add, `x` exclude, `d` delete an entry, `c` check a target; the right pane is the `scope run` log |
+| 2 Scope | on the selected entry, at once: `x` exclude / allow again, `d` delete (`u` undoes it), `c` check it; asking for a value: `a` add, `X` add an exclusion, `C` check another target; the right pane is the `scope run` log |
 | 3 Findings | `c` confirmed, `p` false positive, `x` fixed, `k` accepted, `n` new; `[` `]` severity; `e` note; `i` import (warns about targets outside the scope); `t` attach evidence; `w` write the report; `f` filter; `/` search |
 | 4 Health | the machine overview, starting with what changed since the last earlier day; `r` refreshes |
 | 5 Cheat sheet | start typing to search, `↑` `↓` move through the results while you type, `Esc` clears; `Enter` opens an entry (for a tool: your commands for it and its options; `b` builds a command, `a` saves one you type, `f` full help); `+` add, `Del` delete, `Ctrl-y` copy, `Ctrl-p` put the command on the shell prompt |
