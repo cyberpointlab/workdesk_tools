@@ -115,6 +115,15 @@ catalog that is installed right now, with its command and what it is for, under
 `Tools · <category>`. That part is not stored anywhere: install or remove a tool, or edit the
 catalog, and the list follows. `--own` hides it.
 
+Ready commands for a tool live in `cheatsheet/recipes.toml`: a `[tool]` table, then
+`"command" = "what it does"` lines. They are shown under the tool only while that tool is
+installed, so the cheat sheet follows the repository in both directions: install a tool and its
+commands appear, remove it and they go, and your own saved commands for a tool that is not
+installed are left out until it is back (`--own` still shows your whole file). `{target}` in a
+ready command is replaced with the active project's target. The file ships with commands for the
+everyday, networking and database client tools; add other tools the same way, or save commands
+from the builder.
+
 `cheatsheet tool NAME` shows one tool on one screen: what it is, the commands you saved for it,
 and its options. The options are read from the tool's own `--help` at that moment and trimmed to
 flag and one-line description; `--full` prints the complete help. A saved command belongs to a

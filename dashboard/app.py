@@ -206,7 +206,7 @@ class Details(ModalScreen[None]):
     def __init__(self, entry) -> None:
         super().__init__()
         self.entry = entry
-        self.is_tool = entry.line < 0
+        self.is_tool = entry.line == cs.TOOL
         self.help_text: str | None = None          # None while it is being fetched
         self.full = False                          # full help text instead of the option list
 
@@ -236,12 +236,19 @@ class Details(ModalScreen[None]):
         if e.description:
             t.append(f"{e.description}\n", style=TEXT)
         if not self.is_tool:
-            t.append(f"{cs.file_path()}, line {e.line + 1}\n", style=GREY)
+            t.append("ready command from cheatsheet/recipes.toml; shown while the tool is installed\n"
+                     if e.line == cs.RECIPE else f"{cs.file_path()}, line {e.line + 1}\n", style=GREY)
         else:
             help_text = self.help_text or ""
             usage = cs.usage_line(help_text, e.command)
             if usage:
                 t.append(f"usage: {usage}\n", style=GREY)
+            ready = cs.ready_for(e.command, cs.load())
+            if ready:
+                t.append("\nREADY COMMANDS\n", style=f"bold {TEXT}")
+                for r in ready:
+                    t.append(f"  {r.command}", style=TEXT)
+                    t.append(f"   # {r.description}\n" if r.description else "\n", style=GREY)
             t.append("\nYOUR COMMANDS\n", style=f"bold {TEXT}")
             own = cs.own_for(e.command, cs.load(with_tools=False))
             for o in own:
@@ -770,9 +777,11 @@ class Workdesk(App[tuple | None]):
         entries = self.cheat_rows()
         rows = [(e.number, Text(e.category, style=TEAL), Text(e.command, style=TEXT),
                  Text(e.description, style=GREY)) for e in entries]
-        tools = sum(e.line < 0 for e in entries)
-        self._fill("#cheat-table", rows, f"cheat sheet · {len(rows) - tools} own · {tools} installed "
-                                         f"{'tool' if tools == 1 else 'tools'} from the repository catalog")
+        tools = sum(e.line == cs.TOOL for e in entries)
+        ready = sum(e.line == cs.RECIPE for e in entries)
+        self._fill("#cheat-table", rows, f"cheat sheet · {len(rows) - tools - ready} own · {tools} installed "
+                                         f"{'tool' if tools == 1 else 'tools'} · {ready} ready "
+                                         f"{'command' if ready == 1 else 'commands'} for them")
 
     @work(thread=True, exclusive=True, group="health")
     def load_health(self) -> None:
@@ -1236,8 +1245,8 @@ class Workdesk(App[tuple | None]):
             self.notify(f"Copied: {entry.command}")
         elif key == "delete":
             if entry.line < 0:
-                self.notify(f"{entry.command} comes from the repository catalog; it disappears when the tool "
-                            "is uninstalled.", severity="warning", timeout=6)
+                self.notify("This entry is generated from the repository catalog and recipes.toml; it disappears "
+                            "when the tool is uninstalled.", severity="warning", timeout=6)
                 return
 
             def done(yes: bool | None) -> None:

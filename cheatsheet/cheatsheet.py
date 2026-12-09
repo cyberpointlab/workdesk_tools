@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
-from workdesk import colour, plural  # noqa: E402
+from workdesk import active_name, colour, plural, projects_dir  # noqa: E402
 
 SEPARATOR = "  ## "
 DEFAULT_CATEGORY = "Misc"
@@ -45,7 +45,11 @@ class Entry:
     category: str
     command: str
     description: str
-    line: int          # index of the line in the file; -1 for entries generated from the tool catalog
+    line: int          # index of the line in the file; TOOL or RECIPE for generated entries
+
+
+TOOL = -1              # an installed tool from the repository catalog
+RECIPE = -2            # a ready command for an installed tool, from recipes.toml
 
 
 TOOLS_PREFIX = "Tools · "
@@ -86,18 +90,46 @@ def find_tool(name: str) -> str | None:
     return shutil.which(name, path=path)
 
 
-def tool_entries(start: int = 1) -> list[Entry]:
-    """One entry per installed tool from the repository catalog: the command and what it is for.
+def recipes_path() -> Path | None:
+    """The ready commands per tool. CHEATSHEET_RECIPES overrides it; an empty value turns it off."""
+    override = os.environ.get("CHEATSHEET_RECIPES")
+    if override is not None:
+        return Path(override) if override else None
+    return Path(__file__).resolve().parent / "recipes.toml"
 
-    Nothing is stored: the list follows the catalog and what is installed right now.
-    """
+
+def recipes() -> dict[str, list[tuple[str, str]]]:
+    """tool name -> [(command, description)], with {target} still in place."""
+    import tomllib
+    path = recipes_path()
+    try:
+        data = tomllib.loads(path.read_text()) if path else {}
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+    return {tool: [(str(c), str(d)) for c, d in commands.items()]
+            for tool, commands in data.items() if isinstance(commands, dict)}
+
+
+def target_value() -> str:
+    """The active project's target, or a placeholder when there is none."""
+    import tomllib
+    name = active_name()
+    try:
+        target = tomllib.loads((projects_dir() / name / "project.toml").read_text()).get("target", "") if name else ""
+    except (OSError, tomllib.TOMLDecodeError):
+        target = ""
+    return target or "<target>"
+
+
+def catalog_tools() -> list[tuple[str, str, str | None, str]]:
+    """(category, name, installed command or None, description) for every tool in the repository catalog."""
     import tomllib
     path = catalog_path()
     try:
         catalog = tomllib.loads(path.read_text()) if path else {}
     except (OSError, tomllib.TOMLDecodeError):
         return []
-    entries = []
+    found = []
     for category, tools in catalog.items():
         if not isinstance(tools, dict):
             continue
@@ -106,10 +138,26 @@ def tool_entries(start: int = 1) -> list[Entry]:
                 continue
             # bin lists the commands of the tool; full paths (folders, data sets) are not commands
             names = [b for b in (tool.get("bin") or [name]) if not b.startswith("/")]
-            command = next((n for n in names if find_tool(n)), None)
-            if command:
-                entries.append(Entry(start + len(entries), TOOLS_PREFIX + category, command,
-                                     str(tool.get("description", "")), -1))
+            found.append((category, name, next((n for n in names if find_tool(n)), None),
+                          str(tool.get("description", ""))))
+    return found
+
+
+def tool_entries(start: int = 1) -> list[Entry]:
+    """For every installed tool of the repository catalog: the tool itself, then its ready commands.
+
+    Nothing is stored: the list follows the catalog, recipes.toml and what is installed right now.
+    """
+    ready, target = recipes(), None
+    entries = []
+    for category, name, command, description in catalog_tools():
+        if not command:
+            continue
+        entries.append(Entry(start + len(entries), TOOLS_PREFIX + category, command, description, TOOL))
+        for recipe, what in ready.get(name, []):
+            target = target_value() if target is None else target
+            entries.append(Entry(start + len(entries), TOOLS_PREFIX + category,
+                                 recipe.replace("{target}", target), what, RECIPE))
     return entries
 
 
@@ -242,7 +290,7 @@ def build_interactively(name: str, stdin=None, out=None) -> int:
     print(f"\n{colour(command, '1;32', out)}", file=out)
     description = ask("save it? description (empty = do not save): ")
     if description:
-        tool = next((e for e in load() if e.line < 0 and e.command == name), None)
+        tool = next((e for e in load() if e.line == TOOL and e.command == name), None)
         add(command, description, tool.category.removeprefix(TOOLS_PREFIX) if tool else DEFAULT_CATEGORY)
         print("Saved to your commands.", file=out)
     return 0
@@ -283,6 +331,11 @@ def usage_line(help_text: str, command: str) -> str:
     return ""
 
 
+def ready_for(command: str, entries: list[Entry]) -> list[Entry]:
+    """The ready commands (from recipes.toml) of one tool."""
+    return [e for e in entries if e.line == RECIPE and calls(e.command) == command]
+
+
 def own_for(command: str, entries: list[Entry]) -> list[Entry]:
     """Your own saved commands that call this tool."""
     return [e for e in entries if e.line >= 0 and command in re.split(r"[\s|;&()`$]+", e.command)]
@@ -291,7 +344,7 @@ def own_for(command: str, entries: list[Entry]) -> list[Entry]:
 def print_tool(name: str, full: bool = False) -> int:
     """One tool on one screen: what it is, your commands for it, its options."""
     entries = load()
-    tool = next((e for e in entries if e.line < 0 and e.command == name), None)
+    tool = next((e for e in entries if e.line == TOOL and e.command == name), None)
     if tool is None and not find_tool(name):
         print(f"cheatsheet: '{name}' is not an installed tool", file=sys.stderr)
         return 1
@@ -302,6 +355,11 @@ def print_tool(name: str, full: bool = False) -> int:
     usage = usage_line(text, name)
     if usage:
         print(colour(f"usage: {usage}", "90"))
+    ready = ready_for(name, entries)
+    if ready:
+        print(colour("\nREADY COMMANDS", "1"))
+        for e in ready:
+            print(f"  {e.command}" + (colour(f"   # {e.description}", "90") if e.description else ""))
     own = own_for(name, entries)
     print(colour("\nYOUR COMMANDS", "1"))
     for e in own:
@@ -325,11 +383,35 @@ def print_tool(name: str, full: bool = False) -> int:
     return 0
 
 
+def calls(command: str) -> str:
+    """The program a command line starts with, looking past sudo and `scope run --`."""
+    words = command.split()
+    while words and (words[0] in ("sudo", "--") or "=" in words[0]):
+        words.pop(0)
+    if words[:2] == ["scope", "run"]:
+        return calls(" ".join(words[2:]))
+    return words[0] if words else ""
+
+
+def hidden_own() -> list[Entry]:
+    """Your own commands for catalog tools that are not installed at the moment."""
+    missing = {name for _, name, command, _ in catalog_tools() if not command}
+    f = file_path()
+    return [e for e in (parse(f.read_text()) if f.exists() else []) if calls(e.command) in missing]
+
+
 def load(with_tools: bool = True) -> list[Entry]:
-    """Your own commands from the file, followed by the installed tools from the catalog."""
+    """Your own commands, then the installed tools from the catalog with their ready commands.
+
+    The list follows the repository: commands for a catalog tool that is not installed are left out
+    until the tool is back. `with_tools=False` returns your own file exactly as it is.
+    """
     f = file_path()
     own = parse(f.read_text()) if f.exists() else []
-    return own + (tool_entries(len(own) + 1) if with_tools else [])
+    if not with_tools:
+        return own
+    skip = {e.number for e in hidden_own()}
+    return [e for e in own if e.number not in skip] + tool_entries(len(own) + 1)
 
 
 def search(entries: list[Entry], words: list[str], category: str = "") -> list[Entry]:
@@ -370,8 +452,8 @@ def remove(number: int) -> Entry:
     if e is None:
         raise SystemExit(f"No entry {number}.")
     if e.line < 0:
-        raise SystemExit(f"'{e.command}' comes from the repository catalog and follows what is installed; "
-                         "it cannot be removed here.")
+        raise SystemExit(f"'{e.command}' is generated: tools come from the repository catalog and ready "
+                         "commands from recipes.toml. It cannot be removed here.")
     lines = f.read_text().splitlines()
     del lines[e.line]
     f.write_text("\n".join(lines) + "\n")
@@ -444,9 +526,15 @@ def main(argv: list[str] | None = None) -> int:
                   "cheatsheet add \"command\" -d description -c category")
             return 1
         print_entries(entries)
-        tools = sum(e.line < 0 for e in entries)
-        print(f"\n{plural(len(entries) - tools, 'command')} from {file_path()}"
-              + (f" · {plural(tools, 'installed tool')} from the repository catalog" if tools else ""))
+        tools = sum(e.line == TOOL for e in entries)
+        ready = sum(e.line == RECIPE for e in entries)
+        print(f"\n{plural(len(entries) - tools - ready, 'command')} from {file_path()}"
+              + (f" · {plural(tools, 'installed tool')} from the repository catalog" if tools else "")
+              + (f" · {plural(ready, 'ready command')} for them" if ready else ""))
+        hidden = [] if a.own else hidden_own()
+        if hidden and not a.words:
+            print(colour(f"{plural(len(hidden), 'command')} of yours left out because the tool is not installed: "
+                         + ", ".join(sorted({calls(e.command) for e in hidden})) + " (--own shows them)", "90"))
     elif a.action == "pick":
         choice = pick(search(load(not a.own), a.words, a.category))
         if not choice:

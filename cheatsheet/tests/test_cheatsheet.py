@@ -212,3 +212,53 @@ def test_build_interactively(sheet, tmp_path, monkeypatch):
     assert s.build_interactively("demo", io.StringIO("\n\n\n"), out) == 0     # nothing chosen, not saved
     assert sheet.read_text().count("demo") == 1
     assert s.build_interactively("missing", io.StringIO(""), io.StringIO()) == 1
+
+
+def test_ready_commands_follow_the_repository(sheet, tmp_path, monkeypatch, capsys):
+    catalog = tmp_path / "catalog.toml"
+    catalog.write_text(CATALOG)
+    ready = tmp_path / "recipes.toml"
+    ready.write_text('''[alpha]
+"alpha --check {target}" = "check the target"
+"alpha --version" = "its version"
+
+[beta]
+"beta run" = "only once beta is installed"
+''')
+    monkeypatch.setenv("CHEATSHEET_CATALOG", str(catalog))
+    monkeypatch.setenv("CHEATSHEET_RECIPES", str(ready))
+    monkeypatch.setenv("PROJECTS_DIR", str(tmp_path / "projects"))
+    monkeypatch.delenv("PROJECT", raising=False)
+    installed = {"alpha"}
+    monkeypatch.setattr(s, "find_tool", lambda n: n if n in installed else None)
+    s.add("sudo beta --all", "mine, for beta", "Web")
+    s.add("scope run -- alpha -x", "mine, for alpha", "Web")
+
+    def generated():
+        return [(e.command, e.line) for e in s.load() if e.line < 0]
+
+    assert generated() == [("alpha", s.TOOL), ("alpha --check <target>", s.RECIPE), ("alpha --version", s.RECIPE)]
+    assert s.calls("sudo beta --all") == "beta" and s.calls("scope run -- alpha -x") == "alpha"
+    assert s.calls("FOO=1 alpha") == "alpha" and s.calls("") == ""
+    assert [e.command for e in s.hidden_own()] == ["sudo beta --all"]           # beta is not installed
+    own = [e.command for e in s.load() if e.line >= 0]
+    assert "scope run -- alpha -x" in own and "sudo beta --all" not in own
+    assert "sudo beta --all" in [e.command for e in s.load(with_tools=False)]   # the file itself is untouched
+    assert [e.command for e in s.ready_for("alpha", s.load())] == ["alpha --check <target>", "alpha --version"]
+    assert s.main(["list"]) == 0
+    out = capsys.readouterr().out
+    assert "2 ready commands" in out and "left out because the tool is not installed: beta" in out
+    with pytest.raises(SystemExit):
+        s.remove(next(e.number for e in s.load() if e.line == s.RECIPE))
+
+    (tmp_path / "projects" / "p").mkdir(parents=True)                            # an active project fills the target
+    (tmp_path / "projects" / "p" / "project.toml").write_text('target = "example.com"\n')
+    (tmp_path / "projects" / ".active").write_text("p\n")
+    assert ("alpha --check example.com", s.RECIPE) in generated()
+
+    installed.add("beta")                                                        # installing beta brings its commands
+    assert ("beta run", s.RECIPE) in generated() and s.hidden_own() == []
+    installed.clear()                                                            # removing everything removes them
+    assert generated() == [] and len(s.hidden_own()) == 2
+    ready.write_text("broken [")
+    assert s.recipes() == {}

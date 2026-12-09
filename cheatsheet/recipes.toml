@@ -1,0 +1,189 @@
+# Ready commands per tool. A tool's commands are shown only while that tool is installed, so this
+# list follows the repository: install a tool and its commands appear, remove it and they go.
+#
+#   [tool]                       the tool's name in the repository catalog
+#   "command" = "what it does"
+#
+# {target} is replaced with the active project's target (or <target> when there is none).
+# Add your own tools and commands here, or save commands from the builder (they go to commands.txt).
+
+# ───────────── Network basics ─────────────
+[ping]
+"ping -c 4 {target}" = "four echo requests, then stop"
+"ping -c 4 -W 2 {target}" = "same, waiting at most two seconds for each reply"
+
+[fping]
+"fping -a -g 192.168.1.0/24" = "which addresses in a range answer"
+
+[traceroute]
+"traceroute {target}" = "the route packets take, hop by hop"
+"traceroute -n {target}" = "same, without resolving names (faster)"
+
+[tracepath]
+"tracepath {target}" = "route and MTU along the way; needs no root"
+
+[mtr]
+"mtr -rwc 10 {target}" = "route with loss and latency per hop, as a report of 10 rounds"
+
+[netstat]
+"netstat -tulpn" = "listening ports and the programs behind them"
+"netstat -rn" = "routing table"
+
+[dig]
+"dig {target}" = "A records with the full answer"
+"dig +short {target}" = "just the addresses"
+"dig {target} MX +short" = "mail servers"
+"dig {target} NS +short" = "name servers"
+"dig {target} TXT +short" = "TXT records (SPF, verification strings)"
+"dig -x 192.0.2.1 +short" = "reverse lookup of an address"
+"dig @1.1.1.1 {target} +short" = "ask a specific resolver"
+
+[iftop]
+"sudo iftop -i eth0" = "live traffic per connection on an interface"
+
+[nethogs]
+"sudo nethogs eth0" = "live traffic per process"
+
+[bmon]
+"bmon" = "live bandwidth per interface"
+
+[nload]
+"nload eth0" = "incoming and outgoing rate on one interface"
+
+[iperf3]
+"iperf3 -s" = "start a throughput test server"
+"iperf3 -c 192.0.2.1" = "measure throughput to a test server"
+
+[speedtest-cli]
+"speedtest-cli --simple" = "download, upload and ping in three lines"
+
+[ipcalc]
+"ipcalc 192.168.1.0/24" = "network, broadcast and host range of a subnet"
+
+[sipcalc]
+"sipcalc 192.168.1.0/24" = "subnet details, also for IPv6"
+
+[lsof]
+"sudo lsof -i :22" = "which process holds a port"
+"lsof +D ." = "open files under the current folder"
+
+[rsync]
+"rsync -avh --progress source/ destination/" = "copy a folder, keeping times and permissions"
+"rsync -avhn source/ destination/" = "dry run: show what would be copied"
+"rsync -avh -e ssh source/ user@host:/path/" = "copy to another machine over SSH"
+
+[lynx]
+"lynx -dump https://{target}" = "a page as plain text"
+
+[w3m]
+"w3m -dump https://{target}" = "a page as plain text"
+
+# ───────────── Everyday use ─────────────
+[git]
+"git status -sb" = "short status"
+"git log --oneline -15" = "last fifteen commits"
+"git diff" = "changes not yet staged"
+"git add -A && git commit -m \"message\"" = "commit everything"
+"git pull --rebase" = "fetch and replay local commits on top"
+"git switch -c name" = "new branch"
+"git stash" = "put local changes aside"
+"git stash pop" = "bring them back"
+
+[gh]
+"gh repo create name --private --source . --push" = "create a GitHub repository from this folder and push"
+"gh repo view --web" = "open the repository in the browser"
+
+[curl]
+"curl -I https://{target}" = "response headers only"
+"curl -sS -o /dev/null -w '%{http_code} %{time_total}s\\n' https://{target}" = "status code and total time"
+"curl -L -O https://example.com/file" = "download a file, following redirects"
+
+[jq]
+"jq . file.json" = "pretty-print"
+"jq -r '.[].name' file.json" = "one field from every element, as plain text"
+"jq -c . file.json" = "one compact line per document"
+
+[tmux]
+"tmux ls" = "sessions"
+"tmux new -s name" = "new named session"
+"tmux attach -t name" = "attach to a session"
+
+[vim]
+"vim +42 file" = "open at a line"
+"vim -d a b" = "compare two files side by side"
+
+[htop]
+"htop" = "processes, CPU and memory"
+"htop -u $USER" = "only your processes"
+
+[btop]
+"btop" = "CPU, memory, disk and network in one view"
+
+[ncdu]
+"ncdu ." = "what takes the space in this folder, browsable"
+"sudo ncdu -x /" = "the whole root filesystem, without other mounts"
+
+[tree]
+"tree -L 2" = "folder tree, two levels deep"
+"tree -a -I .git" = "including hidden files, without .git"
+
+[fzf]
+"fzf" = "fuzzy-pick a file below the current folder"
+"history | fzf" = "fuzzy-search the command history"
+
+[fdfind]
+"fdfind pattern" = "files whose name matches"
+"fdfind -e json" = "files with an extension"
+
+[bat]
+"batcat file" = "a file with syntax highlighting and line numbers"
+
+[rg]
+"rg pattern" = "search file contents below the current folder"
+"rg -i -n pattern path/" = "case-insensitive, with line numbers, in one path"
+"rg -l pattern" = "only the names of files that match"
+
+[7z]
+"7z l archive.7z" = "list the contents"
+"7z x archive.7z" = "extract with folders"
+"7z a archive.7z folder/" = "create an archive"
+
+[unzip]
+"unzip -l archive.zip" = "list the contents"
+"unzip archive.zip -d folder/" = "extract into a folder"
+
+[pipx]
+"pipx list --short" = "installed applications and versions"
+"pipx upgrade-all" = "upgrade them all"
+
+[uv]
+"uv sync" = "create or update the project environment from the lock file"
+"uv run pytest" = "run a command inside the project environment"
+"uv tool list" = "tools installed with uv"
+
+[go]
+"go version" = "installed Go version"
+"go env GOPATH" = "where go install puts binaries (in its bin/)"
+
+[node]
+"node --version" = "installed Node.js version"
+
+[ruby]
+"ruby --version" = "installed Ruby version"
+
+[ansible]
+"ansible all -i hosts.ini -m ping" = "check that every host in an inventory answers"
+"ansible-playbook -i hosts.ini playbook.yml --check" = "dry run of a playbook"
+
+# ───────────── Databases and clients ─────────────
+[redis-cli]
+"redis-cli -h 127.0.0.1 ping" = "does the server answer"
+"redis-cli -h 127.0.0.1 info server" = "server version and uptime"
+
+[psql]
+"psql -h 127.0.0.1 -U user -d database" = "connect to a database"
+"psql -h 127.0.0.1 -U user -l" = "list databases"
+
+[mariadb]
+"mariadb -h 127.0.0.1 -u user -p" = "connect, asking for the password"
+"mariadb -h 127.0.0.1 -u user -p -e 'show databases'" = "list databases"
