@@ -215,12 +215,48 @@ async def test_findings_tab(world):
         await pilot.pause(0.2)
         reports = sorted(p.suffix for p in (world / "projects" / "alpha" / "report").iterdir())
         assert reports == [".html", ".md"]
+        await pilot.press("u")                                  # undo the last change: the note
+        await pilot.pause(0.1)
+        assert row()["note"] == ""
         await pilot.press("p")                                  # false positive leaves the open list
         await pilot.pause(0.1)
         assert rows(app, "#findings-table") == 0
-        await pilot.press("f")                                  # filter: all
+        await pilot.press("u")                                  # and undo brings it back as confirmed
         await pilot.pause(0.1)
-        assert rows(app, "#findings-table") == 1 and app.finding_filter == "all"
+        assert rows(app, "#findings-table") == 1 and row()["status"] == "confirmed"
+        await pilot.press("d")                                  # delete at once, no question
+        await pilot.pause(0.2)
+        assert rows(app, "#findings-table") == 0 and not isinstance(app.screen, wd.Confirm)
+        await pilot.press("f")                                  # filter: all — it is really gone
+        await pilot.pause(0.1)
+        assert rows(app, "#findings-table") == 0 and app.finding_filter == "all"
+        await pilot.press("u")
+        await pilot.pause(0.2)
+        assert rows(app, "#findings-table") == 1 and row()["id"] == 1 and row()["severity"] == "low"
+        await pilot.press("u")
+        await pilot.pause(0.1)
+        assert rows(app, "#findings-table") == 1                # nothing more to undo
+
+
+async def test_findings_cursor_stays_in_place(world):
+    folder = world / "projects" / "alpha"
+    db = wd.fd.open_db(folder / "findings.db")
+    wd.fd.save(db, [{"tool": "t", "target": f"10.0.0.{i}", "ref": "r", "title": f"Finding {i}", "severity": "low",
+                     "description": "", "evidence": ""} for i in range(1, 5)])
+    db.close()
+    app = wd.Workdesk()
+    async with app.run_test(size=(160, 44)) as pilot:
+        await pilot.pause(0.4)
+        await pilot.press("3", "down", "down")                  # second of four
+        await pilot.pause(0.2)
+        table = app.query_one("#findings-table", DataTable)
+        assert table.cursor_row == 1 and app.selected("#findings-table") == "2"
+        await pilot.press("x")                                  # fixed: leaves the open list
+        await pilot.pause(0.2)
+        assert table.row_count == 3 and table.cursor_row == 1 and app.selected("#findings-table") == "3"
+        await pilot.press("p", "p")                             # the next two, without moving
+        await pilot.pause(0.2)
+        assert table.row_count == 1 and table.cursor_row == 0 and app.selected("#findings-table") == "1"
 
 
 async def test_cheatsheet_tab(world):
@@ -381,16 +417,9 @@ async def test_project_archive_and_reopen(world):
     app = wd.Workdesk()
     async with app.run_test(size=(160, 44)) as pilot:
         await pilot.pause(0.4)
-        await pilot.press("down", "z")                          # first row: alpha
-        await pilot.pause(0.2)
-        assert isinstance(app.screen, wd.Confirm)
-        await pilot.press("n")
-        await pilot.pause(0.2)
-        assert not (world / "projects" / ".archive").exists()
-        await pilot.press("z")
-        await pilot.pause(0.2)
-        await pilot.press("y")
+        await pilot.press("down", "z")                          # first row: alpha; archived at once
         await pilot.pause(0.3)
+        assert not isinstance(app.screen, wd.Confirm)
         packed = list((world / "projects" / ".archive").glob("alpha-*.tar.gz"))
         assert len(packed) == 1 and wd.pj.read_meta(world / "projects" / "alpha").get("closed")
         assert wd.active_name() == "" and rows(app, "#projects-table") == 2
@@ -571,3 +600,24 @@ async def test_fast_typing_keeps_spaces_and_digits(world):
             await pilot.press(key)
         await pilot.pause(0.1)
         assert search.value == "d 2h" and app.query_one(TabbedContent).active == "cheatsheet"
+
+
+async def test_cheatsheet_delete_and_restore(world):
+    sheet = world / "commands.txt"
+    before = sheet.read_text()
+    app = wd.Workdesk()
+    async with app.run_test(size=(160, 44)) as pilot:
+        await pilot.pause(0.4)
+        await pilot.press("5", "down", "down")                  # second row: du -sh *
+        await pilot.pause(0.2)
+        table = app.query_one("#cheat-table", DataTable)
+        await pilot.press("delete")                             # gone at once, no question
+        await pilot.pause(0.2)
+        assert not isinstance(app.screen, wd.Confirm) and "du -sh" not in sheet.read_text()
+        assert table.row_count == 2 and table.cursor_row == 1
+        await pilot.press("ctrl+r")                             # back on the same line
+        await pilot.pause(0.2)
+        assert sheet.read_text() == before and table.row_count == 3
+        await pilot.press("ctrl+r")
+        await pilot.pause(0.2)
+        assert sheet.read_text() == before                      # nothing more to restore

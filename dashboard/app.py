@@ -52,15 +52,15 @@ QUIT_WINDOW = 2.0        # seconds within which the second q must follow the fir
 clock = time.monotonic   # replaced in tests
 STATUS_KEYS = {"n": "new", "c": "confirmed", "p": "false-positive", "x": "fixed", "k": "accepted"}
 KEYS = {
-    "projects": (("Enter", "make active"), ("n", "new project"), ("z", "archive and close / reopen")),
+    "projects": (("Enter", "make active"), ("z", "archive and close / reopen"), ("n", "new project")),
     "scope": (("x", "exclude / allow"), ("d", "delete"), ("c", "check"), ("u", "undo delete"), ("a", "add"),
               ("X", "add exclusion"), ("C", "check another target")),
-    "findings": (("f", "filter"), ("/", "search"), ("c", "confirmed"), ("p", "false positive"), ("x", "fixed"),
-                 ("k", "accepted"), ("n", "new"), ("[ ]", "severity"), ("e", "note"), ("i", "import"),
-                 ("t", "attach evidence"), ("w", "write report")),
+    "findings": (("c", "confirmed"), ("p", "false positive"), ("x", "fixed"), ("k", "accepted"), ("n", "new"),
+                 ("[ ]", "severity"), ("d", "delete"), ("u", "undo"), ("e", "note"), ("t", "attach"),
+                 ("i", "import"), ("w", "report"), ("f", "filter"), ("/", "search")),
     "health": (("r", "refresh"),),
-    "cheatsheet": (("type", "search"), ("Esc", "clear"), ("Enter", "details"), ("+", "add"), ("Del", "delete"),
-                   ("Ctrl-y", "copy"), ("Ctrl-p", "to prompt")),
+    "cheatsheet": (("type", "search"), ("Esc", "clear"), ("Enter", "details"), ("Del", "delete"),
+                   ("Ctrl-r", "restore"), ("Ctrl-y", "copy"), ("Ctrl-p", "to prompt"), ("+", "add")),
     "tools": (("f", "filter"), ("/", "search"), ("i", "install"), ("u", "upgrade"), ("U", "upgrade all"),
               ("d", "remove")),
 }
@@ -75,16 +75,21 @@ One screen over the workdesk tools. Everything here can also be done with the co
 
 [b {GREEN}]TABS[/]
   [b]Projects[/]     Enter makes a project active; Scope and Findings always show the active one.
+               z archives and closes the selected project at once; z again reopens it.
   [b]Scope[/]        Allowed targets and exclusions of the active project, and the log of
                commands run through `scope run`. x, d and c act at once on the selected entry:
                x flips it between allowed and excluded, d deletes it (u brings it back),
                c says whether it is in scope. a, X and C ask for a new value instead.
-  [b]Findings[/]     Status keys: c confirmed, p false positive, x fixed, k accepted risk, n new.
-               [ and ] lower and raise the severity. w writes the report (Markdown and HTML).
+  [b]Findings[/]     Everything acts at once on the selected finding: c confirmed, p false positive,
+               x fixed, k accepted risk, n new; [ and ] lower and raise the severity; d deletes.
+               u undoes the last of these. The cursor stays in place, so you can work down the
+               list. e note, t attach evidence, i import and / search ask for text.
+               w writes the report (Markdown and HTML).
   [b]Health[/]       Machine overview. Read-only.
   [b]Cheat sheet[/]  Just start typing to search; ↑ ↓ move through the results while you type, Enter
                opens the highlighted one, Esc clears the search. Because letters search here,
-               the actions use other keys: + add, Del delete, Ctrl-y copy, and q does not quit
+               the actions use other keys: Del deletes the selected command at once (Ctrl-r
+               restores it), Ctrl-y copies it, + adds one, and q does not quit
                from inside this tab (go up to the bar first).
                Enter opens an entry. For a tool: your saved commands for it and its options,
                read from the tool itself. b builds a command: tick options, fill in values,
@@ -93,7 +98,8 @@ One screen over the workdesk tools. Everything here can also be done with the co
                Ctrl-p (p inside an entry) closes the dashboard and puts the command on your
                shell prompt, ready to edit and run.
   [b]Tools[/]        The repository catalog: i install, u upgrade, U upgrade everything, d remove.
-               Every action first shows the exact command and waits for y."""
+               These change the system and cannot be undone with a key, so they are the one
+               place that still shows the exact command first and waits for y."""
 
 
 # ---------- small file helpers the tabs need ----------
@@ -182,7 +188,8 @@ class Search(Input):
 
     async def _on_key(self, event: events.Key) -> None:
         key = "+" if event.character == "+" else event.key
-        if key in ("up", "down", "pageup", "pagedown", "+", "ctrl+y", "ctrl+p") and self.app.search_key(key):
+        if key in ("up", "down", "pageup", "pagedown", "+", "ctrl+y", "ctrl+p", "ctrl+r") \
+                and self.app.search_key(key):
             event.stop()
             event.prevent_default()
             return
@@ -580,6 +587,8 @@ class Workdesk(App[tuple | None]):
         self.tools_filter = "all"
         self.tools_text = ""
         self.scope_undo: tuple[Path, int, str] | None = None     # the last deleted scope line
+        self.finding_undo: tuple | None = None                   # the last change to a finding
+        self.cheat_undo: tuple[Path, int, str] | None = None     # the last deleted cheat sheet line
 
     # ── layout ────────────────────────────────────────────────────────────────
     def compose(self) -> ComposeResult:
@@ -1077,16 +1086,10 @@ class Workdesk(App[tuple | None]):
                 self.notify(f"Reopened: {name}")
                 return
 
-            def done(yes: bool | None) -> None:
-                if not yes:
-                    return
-                target = pj.archive(name)
-                os.environ.pop("PROJECT", None)
-                self.reload()
-                self.notify(f"Archived to {target}. The project is marked closed; its folder is unchanged.", timeout=10)
-
-            self.push_screen(Confirm(f"Archive {name}?\n\nPacks the whole folder into one dated file in "
-                                     f"{pj.archive_dir()} and marks the project closed. Nothing is deleted."), done)
+            target = pj.archive(name)              # nothing is deleted, and z again reopens it
+            os.environ.pop("PROJECT", None)
+            self.reload()
+            self.notify(f"Archived to {target} and marked closed. The folder is unchanged; z reopens it.", timeout=10)
 
     # ── scope ─────────────────────────────────────────────────────────────────
     def keys_scope(self, key: str) -> None:
@@ -1165,18 +1168,64 @@ class Workdesk(App[tuple | None]):
             report(value)
 
     # ── findings ──────────────────────────────────────────────────────────────
-    def _update_finding(self, finding_id: str, column: str, value: str) -> None:
+    def _reload_findings_in_place(self) -> None:
+        """Redraw after a change, keeping the cursor where it was even if the row left the list."""
+        table = self.query_one("#findings-table", DataTable)
+        row, selected = table.cursor_row, self.selected("#findings-table")
+        self.load_findings()
+        if table.row_count and self.selected("#findings-table") != selected:
+            table.move_cursor(row=min(row, table.row_count - 1))
+            self.draw_finding()
+        self.load_projects()
+
+    def _update_finding(self, finding_id: str, column: str, value: str, remember: bool = True) -> None:
         folder = self.folder()
         if folder is None or column not in ("status", "severity", "note"):
             return
         db = fd.open_db(folder / "findings.db")
         try:
+            old = db.execute(f"SELECT {column} FROM finding WHERE id=?", (int(finding_id),)).fetchone()
+            if old is None:
+                return
             db.execute(f"UPDATE finding SET {column}=? WHERE id=?", (value, int(finding_id)))
             db.commit()
         finally:
             db.close()
-        self.load_findings()
-        self.load_projects()
+        if remember:
+            self.finding_undo = ("update", folder, finding_id, column, old[0])
+        self._reload_findings_in_place()
+
+    def _delete_finding(self, finding_id: str) -> None:
+        folder = self.folder()
+        db = fd.open_db(folder / "findings.db")
+        try:
+            saved = fd.delete(db, int(finding_id))
+        except ValueError:
+            return
+        finally:
+            db.close()
+        self.finding_undo = ("delete", folder, saved)
+        self._reload_findings_in_place()
+        self.notify(f"Deleted finding {finding_id}: {saved['finding']['title'][:60]}   (u brings it back)")
+
+    def _undo_finding(self) -> None:
+        undo, folder = self.finding_undo, self.folder()
+        if undo is None or folder is None or undo[1] != folder:
+            self.notify("Nothing to undo.")
+            return
+        self.finding_undo = None
+        if undo[0] == "update":
+            _, _, finding_id, column, old = undo
+            self._update_finding(finding_id, column, old, remember=False)
+            self.notify(f"Finding {finding_id}: {column} back to {old or 'empty'}")
+        else:
+            db = fd.open_db(folder / "findings.db")
+            try:
+                fd.restore(db, undo[2])
+            finally:
+                db.close()
+            self._reload_findings_in_place()
+            self.notify(f"Restored finding {undo[2]['finding']['id']}")
 
     def keys_findings(self, key: str) -> None:
         folder = self.folder()
@@ -1234,10 +1283,15 @@ class Workdesk(App[tuple | None]):
             finally:
                 db.close()
             self.notify(f"Report with {len(rows)} findings written to {folder / 'report'} (md and html)", timeout=8)
+        elif key == "u":
+            self._undo_finding()
         elif row is None:
-            return
+            if key in (*STATUS_KEYS, "[", "]", "d", "e", "t"):
+                self.notify("No finding selected.")
         elif key in STATUS_KEYS:
             self._update_finding(finding_id, "status", STATUS_KEYS[key])
+        elif key == "d":
+            self._delete_finding(finding_id)
         elif key in ("[", "]"):
             i = fd.SEVERITIES.index(row["severity"]) + (1 if key == "[" else -1)
             if 0 <= i < len(fd.SEVERITIES):
@@ -1285,6 +1339,15 @@ class Workdesk(App[tuple | None]):
 
             self.push_screen(Form("Add a command", [("command", "Command", ""), ("description", "Description", ""),
                                                     ("category", "Category", entry.category if entry else "")]), done)
+        elif key == "ctrl+r":
+            if self.cheat_undo is None or self.cheat_undo[0] != cs.file_path():
+                self.notify("Nothing to restore.")
+                return
+            path, index, line = self.cheat_undo
+            scope_restore(path, index, line)       # same job: put one line back where it was
+            self.cheat_undo = None
+            self.load_cheatsheet()
+            self.notify(f"Restored: {line.strip()}")
         elif entry is None:
             return
         elif key == "ctrl+p":
@@ -1298,12 +1361,15 @@ class Workdesk(App[tuple | None]):
                             "when the tool is uninstalled.", severity="warning", timeout=6)
                 return
 
-            def done(yes: bool | None) -> None:
-                if yes:
-                    cs.remove(entry.number)
-                    self.load_cheatsheet()
-
-            self.push_screen(Confirm(f"Delete this command from the cheat sheet?\n\n{entry.command}"), done)
+            table = self.query_one("#cheat-table", DataTable)
+            row = table.cursor_row
+            line = cs.file_path().read_text().splitlines()[entry.line]
+            cs.remove(entry.number)
+            self.cheat_undo = (cs.file_path(), entry.line, line)
+            self.load_cheatsheet()
+            if table.row_count:
+                table.move_cursor(row=min(row, table.row_count - 1))
+            self.notify(f"Deleted: {entry.command}   (Ctrl-r brings it back)")
 
 
 def hand_over(command: str) -> None:

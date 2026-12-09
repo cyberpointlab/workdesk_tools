@@ -221,6 +221,28 @@ def attach(db: sqlite3.Connection, folder: Path, finding_id: int, file: Path | s
     return relative
 
 
+def delete(db: sqlite3.Connection, finding_id: int) -> dict:
+    """Remove a finding and its attachment records (the files stay). Returns what restore() needs."""
+    row = db.execute("SELECT * FROM finding WHERE id=?", (finding_id,)).fetchone()
+    if row is None:
+        raise ValueError(f"finding {finding_id} does not exist")
+    saved = {"finding": dict(row), "files": attachments(db).get(finding_id, [])}
+    db.execute("DELETE FROM attachment WHERE finding_id=?", (finding_id,))
+    db.execute("DELETE FROM finding WHERE id=?", (finding_id,))
+    db.commit()
+    return saved
+
+
+def restore(db: sqlite3.Connection, saved: dict) -> None:
+    """Put back a finding removed with delete(), under its old number."""
+    finding = saved["finding"]
+    columns = ", ".join(finding)
+    db.execute(f"INSERT INTO finding ({columns}) VALUES ({', '.join('?' * len(finding))})", list(finding.values()))
+    for path in saved["files"]:
+        db.execute("INSERT OR IGNORE INTO attachment (finding_id, path) VALUES (?, ?)", (finding["id"], path))
+    db.commit()
+
+
 def attachments(db: sqlite3.Connection) -> dict[int, list[str]]:
     """Attached files per finding id, as paths relative to the project folder."""
     result: dict[int, list[str]] = {}
@@ -389,6 +411,8 @@ def main(argv: list[str] | None = None) -> int:
             x.add_argument("-o", "--output", default="", help="file (default: report/findings-DATE)")
     x = sp.add_parser("show", help="one finding in full")
     x.add_argument("id", type=int)
+    x = sp.add_parser("remove", help="delete findings for good (a later import of the same result adds it again)")
+    x.add_argument("id", type=int, nargs="+")
     x = sp.add_parser("attach", help="attach evidence files (screenshots, output) to a finding")
     x.add_argument("id", type=int)
     x.add_argument("files", nargs="+")
@@ -421,6 +445,15 @@ def main(argv: list[str] | None = None) -> int:
             warning = scope_warning(findings, folder)
             if warning:
                 print(colour(f"  ! {warning}", "1;33"))
+        return code
+    if a.command == "remove":
+        code = 0
+        for i in a.id:
+            try:
+                print(f"Removed finding {i}: {delete(db, i)['finding']['title']}")
+            except ValueError as e:
+                print(f"findings: {e}", file=sys.stderr)
+                code = 1
         return code
     if a.command == "attach":
         code = 0

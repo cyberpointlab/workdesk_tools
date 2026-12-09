@@ -80,7 +80,7 @@ is stored once; importing again only refreshes the date, and the status and note
 - `findings` (open findings), `findings list [text] [--status status] [-s severity] [-t target] [--all]`
 - `findings show ID`, `findings mark STATUS ID… [-n note]`, `findings note ID TEXT`,
   `findings severity SEVERITY ID…`
-- `findings attach ID FILE…`, `findings summary`, `findings report [-f md|html] [-o file]`
+- `findings attach ID FILE…`, `findings remove ID…`, `findings summary`, `findings report [-f md|html] [-o file]`
 
 Severities: `critical`, `high`, `medium`, `low`, `info`. Statuses: `new`, `confirmed`,
 `false-positive`, `fixed`, `accepted`. The report leaves out false positives and fixed findings
@@ -150,17 +150,21 @@ environment.
 
 | Tab | What you can do |
 |---|---|
-| 1 Projects | `Enter` makes a project active, `n` creates one, `z` archives and closes it (or reopens a closed one) |
+| 1 Projects | `Enter` makes a project active, `z` archives and closes the selected one at once (`z` again reopens it), `n` creates one |
 | 2 Scope | on the selected entry, at once: `x` exclude / allow again, `d` delete (`u` undoes it), `c` check it; asking for a value: `a` add, `X` add an exclusion, `C` check another target; the right pane is the `scope run` log |
-| 3 Findings | `c` confirmed, `p` false positive, `x` fixed, `k` accepted, `n` new; `[` `]` severity; `e` note; `i` import (warns about targets outside the scope); `t` attach evidence; `w` write the report; `f` filter; `/` search |
+| 3 Findings | on the selected finding, at once: `c` confirmed, `p` false positive, `x` fixed, `k` accepted, `n` new, `[` `]` severity, `d` delete, and `u` undoes the last of these; asking for text: `e` note, `t` attach evidence, `i` import (warns about targets outside the scope), `/` search; `w` write the report; `f` filter |
 | 4 Health | the machine overview, starting with what changed since the last earlier day; `r` refreshes |
-| 5 Cheat sheet | start typing to search, `↑` `↓` move through the results while you type, `Esc` clears; `Enter` opens an entry (for a tool: your commands for it and its options; `b` builds a command, `a` saves one you type, `f` full help); `+` add, `Del` delete, `Ctrl-y` copy, `Ctrl-p` put the command on the shell prompt |
-| 6 Tools | the `repository` catalog: `i` install, `u` upgrade, `U` upgrade everything, `d` remove, `f` filter, `/` search; every action shows the exact command and waits for `y` |
+| 5 Cheat sheet | start typing to search, `↑` `↓` move through the results while you type, `Esc` clears; `Enter` opens an entry (for a tool: your commands for it and its options; `b` builds a command, `a` saves one you type, `f` full help); `Del` deletes the selected command at once (`Ctrl-r` restores it), `Ctrl-y` copy, `Ctrl-p` put the command on the shell prompt, `+` add |
+| 6 Tools | the `repository` catalog: `i` install, `u` upgrade, `U` upgrade everything, `d` remove, `f` filter, `/` search; these change the system and cannot be undone with a key, so each one still shows the exact command and waits for `y` |
 
 The dashboard starts with the focus on the tab bar: `←` `→` choose a tab and the focus stays on the
 bar, `↓` goes into the tab, and `↑` on the first row returns to the bar. The keys in the table above
 work once you are inside a tab. `1`-`6` switch tabs from anywhere, `?` shows help, pressing `q`
 twice quits. Scope and Findings always show the active project.
+
+Keys act at once on the selected row, without a question, wherever the result can be undone:
+status, severity, delete, exclude, archive. Each such tab has an undo key. Only keys that need
+text from you open a small form.
 
 The command builder (`b` on a tool's entry) lists the tool's options: `Space` ticks one, and an
 option that needs a value asks for it (`Enter` changes it later). The active project's target is

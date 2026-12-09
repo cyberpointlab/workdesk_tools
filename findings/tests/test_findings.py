@@ -134,3 +134,24 @@ def test_evidence_attachments_and_report(project, capsys):
     assert "![shot one.png](../evidence/shot%20one.png)" in md and "Evidence: [resp.txt](../evidence/resp.txt)" in md
     assert findings.main(["report", "--all", "-o", str(project / "out" / "r.md")]) == 0
     assert "(../p/evidence/resp.txt)" in (project / "out" / "r.md").read_text()
+
+
+def test_remove_and_restore(project, capsys):
+    folder = project / "p"
+    findings.main(["import", str(project / "n.jsonl")])
+    (folder / "evidence").mkdir()
+    (folder / "evidence" / "a.txt").write_text("x")
+    findings.main(["attach", "1", str(folder / "evidence" / "a.txt")])
+    findings.main(["mark", "confirmed", "1", "-n", "seen"])
+    db = findings.open_db(folder / "findings.db")
+    saved = findings.delete(db, 1)
+    assert [r["id"] for r in findings.search(db)] == [2] and findings.attachments(db) == {}
+    assert (folder / "evidence" / "a.txt").exists()                     # files are never deleted
+    findings.restore(db, saved)
+    back = db.execute("SELECT * FROM finding WHERE id=1").fetchone()
+    assert back["status"] == "confirmed" and back["note"] == "seen"
+    assert findings.attachments(db) == {1: ["evidence/a.txt"]}
+    with pytest.raises(ValueError):
+        findings.delete(db, 99)
+    assert findings.main(["remove", "2", "99"]) == 1
+    assert [r["id"] for r in findings.search(findings.open_db(folder / "findings.db"))] == [1]
