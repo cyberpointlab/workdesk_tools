@@ -20,6 +20,9 @@ def world(tmp_path, monkeypatch):
     sheet.write_text("[Disk]\ndf -h  ## free space\ndu -sh *  ## sizes\n[Git]\ngit status -sb  ## short status\n")
     monkeypatch.setenv("CHEATSHEET", str(sheet))
     monkeypatch.setenv("CHEATSHEET_CATALOG", "")
+    monkeypatch.setenv("WORKDESK_STATE", str(tmp_path / "state"))
+    monkeypatch.delenv("WORKDESK_PROMPT_FILE", raising=False)
+    monkeypatch.setattr(wd, "tools_snapshot", fake_tools)
     monkeypatch.setattr(wd.hl, "collect", lambda: {"System": [(wd.hl.OK, "fine"), (wd.hl.WARN, "needs reboot")],
                                                    "Services": [(wd.hl.PROBLEM, "failed service: x")]})
     wd.pj.create("alpha", "example.com", "First")
@@ -27,6 +30,35 @@ def world(tmp_path, monkeypatch):
     wd.pj.activate("alpha")
     (tmp_path / "projects" / "alpha" / "scans" / "n.jsonl").write_text(NUCLEI)
     return tmp_path
+
+
+TOOL_CATALOG = '''
+["Web".sqlmap]
+description = "SQL injection"
+method = "pipx"
+package = "sqlmap"
+
+["Host audit".lynis]
+description = "System audit"
+method = "apt"
+package = "lynis"
+recommended = true
+
+["Everyday use".git]
+description = "Version control"
+method = "apt"
+package = "git"
+protected = true
+'''
+
+
+def fake_tools():
+    from repository.model import Deb, Snapshot
+    snapshot = Snapshot(deb={"git": Deb("1:2.53")}, manual={"git"}, pipx={"sqlmap": ("1.10", ("sqlmap",))},
+                        paths={"sqlmap": ("/home/k/.local/bin/sqlmap", "/home/k/.local/share/pipx/venvs/sqlmap/bin/sqlmap"),
+                               "git": ("/usr/bin/git", "/usr/bin/git")},
+                        owners={"/usr/bin/git": "git"}, home="/home/k")
+    return wd.rd.catalog_rows(wd.rc.parse(TOOL_CATALOG), snapshot), snapshot
 
 
 def rows(app, table_id):
@@ -63,7 +95,7 @@ async def test_tabs_projects_and_health(world):
         top = str(app.query_one("#top", Static).render())
         assert "alpha" in top and "example.com" in top and "✗ 1" in top and "! 1" in top
         assert rows(app, "#projects-table") == 2
-        for key, tab in zip("2345", ("scope", "findings", "health", "cheatsheet")):
+        for key, tab in zip("23456", ("scope", "findings", "health", "cheatsheet", "tools")):
             await pilot.press(key)
             await pilot.pause(0.1)
             assert app.query_one(TabbedContent).active == tab
@@ -176,13 +208,47 @@ async def test_cheatsheet_tab(world):
         await pilot.press("5", "down")
         await pilot.pause(0.1)
         assert rows(app, "#cheat-table") == 3
-        await pilot.press("slash")
+        await pilot.press("d")                                  # typing in the list starts a search…
         await pilot.pause(0.1)
-        assert isinstance(app.focused, Input)
-        await pilot.press(*"git", "enter")                      # digits and q would be typed, not acted on
+        search = app.query_one("#cheat-search", Input)
+        assert app.focused is search and search.value == "d" and not isinstance(app.screen, wd.Confirm)
+        await pilot.press("i", "s", "k")                        # …and the rest goes into the same field
         await pilot.pause(0.1)
-        assert rows(app, "#cheat-table") == 1 and isinstance(app.focused, DataTable)
-        await pilot.press("a")
+        assert search.value == "disk" and rows(app, "#cheat-table") == 2
+        table = app.query_one("#cheat-table", DataTable)
+        await pilot.press("down")                               # arrows move through the results…
+        await pilot.pause(0.1)
+        assert app.focused is search and table.cursor_row == 1 and search.value == "disk"
+        await pilot.press("up")
+        await pilot.pause(0.1)
+        assert app.focused is search and table.cursor_row == 0  # …and the focus stays in the search field
+        await pilot.press("backspace")
+        await pilot.pause(0.1)
+        assert search.value == "dis"
+        await pilot.press("escape")                             # clears the search, moves to the list
+        await pilot.pause(0.1)
+        assert search.value == "" and rows(app, "#cheat-table") == 3 and isinstance(app.focused, DataTable)
+        await pilot.press("q", "q")                             # q is a letter here, not quit
+        await pilot.pause(0.1)
+        assert app._exit is False and search.value == "qq"
+        await pilot.press("escape")
+        await pilot.press(*"git")
+        await pilot.pause(0.1)
+        assert rows(app, "#cheat-table") == 1 and app.focused is search
+        await pilot.press("enter")                              # Enter in the search opens the highlighted entry
+        await pilot.pause(0.2)
+        assert isinstance(app.screen, wd.Details)
+        await pilot.press("escape")
+        await pilot.pause(0.2)
+        assert app.focused is search
+        await pilot.press("up")                                 # Up on the first result: back to the bar
+        await pilot.pause(0.2)
+        assert isinstance(app.focused, Tabs)
+        await pilot.press("down", "g")                          # into the list and typing again
+        await pilot.pause(0.2)
+        assert app.focused is search and search.value == "gitg"
+        await pilot.press("backspace")
+        await pilot.press("plus")
         await pilot.pause(0.2)
         await fill(pilot, "git log", "history")
         assert "git log  ## history" in (world / "commands.txt").read_text()
@@ -267,7 +333,7 @@ async def test_tool_details(world, monkeypatch):
         await pilot.press("5", "down")
         await pilot.pause(0.1)
         assert rows(app, "#cheat-table") == 4
-        await pilot.press("slash", *"demo", "enter", "enter")
+        await pilot.press("slash", *"demo", "enter")
         await pilot.pause(0.5)
         assert isinstance(app.screen, wd.Details)
 
@@ -287,3 +353,135 @@ async def test_tool_details(world, monkeypatch):
         await pilot.press("escape")
         await pilot.pause(0.2)
         assert not isinstance(app.screen, wd.Details)
+
+
+async def test_project_archive_and_reopen(world):
+    app = wd.Workdesk()
+    async with app.run_test(size=(160, 44)) as pilot:
+        await pilot.pause(0.4)
+        await pilot.press("down", "z")                          # first row: alpha
+        await pilot.pause(0.2)
+        assert isinstance(app.screen, wd.Confirm)
+        await pilot.press("n")
+        await pilot.pause(0.2)
+        assert not (world / "projects" / ".archive").exists()
+        await pilot.press("z")
+        await pilot.pause(0.2)
+        await pilot.press("y")
+        await pilot.pause(0.3)
+        packed = list((world / "projects" / ".archive").glob("alpha-*.tar.gz"))
+        assert len(packed) == 1 and wd.pj.read_meta(world / "projects" / "alpha").get("closed")
+        assert wd.active_name() == "" and rows(app, "#projects-table") == 2
+        await pilot.press("z")                                  # on a closed project: reopen, no question
+        await pilot.pause(0.2)
+        assert "closed" not in wd.pj.read_meta(world / "projects" / "alpha")
+
+
+async def test_import_scope_warning_and_evidence(world):
+    folder = world / "projects" / "alpha"
+    (folder / "scope.txt").write_text("other.example.net\n")
+    (folder / "evidence" / "shot.png").write_bytes(b"png")
+    app = wd.Workdesk()
+    async with app.run_test(size=(160, 44), notifications=True) as pilot:
+        await pilot.pause(0.4)
+        await pilot.press("3", "down", "i")
+        await pilot.pause(0.2)
+        await fill(pilot, "n.jsonl")
+        assert rows(app, "#findings-table") == 1
+        assert any("OUTSIDE THE SCOPE" in n.message for n in app._notifications)
+        await pilot.press("t")
+        await pilot.pause(0.2)
+        await fill(pilot, "shot.png")                           # the field starts with "evidence/"
+        assert "attached: evidence/shot.png" in str(app.query_one("#finding-text", Static).render())
+        await pilot.press("w")
+        await pilot.pause(0.3)
+        page = next((folder / "report").glob("*.html")).read_text()
+        assert "<img src='../evidence/shot.png'" in page
+
+
+async def test_health_tab_shows_changes(world):
+    wd.hl.record({"Services": [(wd.hl.PROBLEM, "failed service: old")]}, "2020-01-01")
+    app = wd.Workdesk()
+    async with app.run_test(size=(160, 44)) as pilot:
+        await pilot.pause(0.5)
+        text = str(app.query_one("#health-text", Static).render())
+        assert "Since 2020-01-01" in text and "new: Services: failed service: x" in text
+        assert "gone: Services: failed service: old" in text
+    assert len(list((world / "state" / "health").glob("*.json"))) == 2      # today was recorded
+
+
+async def test_tools_tab(world, monkeypatch):
+    ran = []
+
+    async def runner(plan, emit):
+        ran.append(plan.commands)
+        emit("done")
+        return 0
+
+    monkeypatch.setattr(wd, "tools_runner", runner)
+    monkeypatch.setattr(wd.ra, "simulate_apt", lambda p: [p])
+    app = wd.Workdesk()
+    async with app.run_test(size=(170, 44), notifications=True) as pilot:
+        await pilot.pause(0.5)
+        await pilot.press("6", "down")
+        await pilot.pause(0.2)
+        table = app.query_one("#tools-table", DataTable)
+        assert table.row_count == 3 and app.focused is table
+        names = [r.name for r in app.tool_rows]
+        await pilot.press("i")                                  # sqlmap is installed: nothing to confirm
+        await pilot.pause(0.2)
+        assert not isinstance(app.screen, wd.PlanConfirm)
+        table.move_cursor(row=names.index("lynis"))
+        await pilot.pause(0.1)
+        await pilot.press("i")
+        await pilot.pause(0.3)
+        assert isinstance(app.screen, wd.PlanConfirm)
+        await pilot.press("n")
+        await pilot.pause(0.2)
+        assert ran == []
+        await pilot.press("i")
+        await pilot.pause(0.3)
+        await pilot.press("y")
+        await pilot.pause(0.5)
+        assert ran and ran[0][0][-2:] == ["--no-install-recommends", "lynis"]
+        assert isinstance(app.screen, wd.Execution)
+        await pilot.press("enter")
+        await pilot.pause(0.3)
+        table.move_cursor(row=names.index("git"))
+        await pilot.pause(0.1)
+        await pilot.press("d")                                  # protected: the plan only explains, y does nothing
+        await pilot.pause(0.5)
+        assert isinstance(app.screen, wd.PlanConfirm)
+        await pilot.press("y")
+        await pilot.pause(0.3)
+        assert len(ran) == 1
+        await pilot.press("escape")
+        await pilot.pause(0.2)
+        table.move_cursor(row=names.index("sqlmap"))
+        await pilot.pause(0.1)
+        await pilot.press("u")
+        await pilot.pause(0.3)
+        await pilot.press("y")
+        await pilot.pause(0.5)
+        assert ran[1] == [["pipx", "upgrade", "sqlmap"]]
+        await pilot.press("enter")
+        await pilot.pause(0.3)
+        await pilot.press("f", "f")                             # all → installed → missing
+        await pilot.pause(0.2)
+        assert app.tools_filter == "missing" and table.row_count == 1
+
+
+async def test_send_to_prompt(world, monkeypatch, capsys):
+    app = wd.Workdesk()
+    async with app.run_test(size=(160, 44)) as pilot:
+        await pilot.pause(0.4)
+        await pilot.press("5", "down", "down", "ctrl+p")        # second row: du -sh *
+        await pilot.pause(0.2)
+    assert app.return_value == ("prompt", "du -sh *")
+    target = world / "prompt.txt"
+    monkeypatch.setenv("WORKDESK_PROMPT_FILE", str(target))
+    wd.hand_over("du -sh *")
+    assert target.read_text() == "du -sh *" and capsys.readouterr().out == ""
+    monkeypatch.delenv("WORKDESK_PROMPT_FILE")
+    wd.hand_over("du -sh *")
+    assert capsys.readouterr().out == "du -sh *\n"

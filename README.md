@@ -11,7 +11,7 @@ in English. Everything except `repository` and `workdesk` is plain Python (3.11+
 | `health` | machine health overview on one screen |
 | `cheatsheet` | your commands in one place, with insertion into the command line |
 | `repository` | tool browser: what is installed, install, upgrade, remove ([instructions](repository/README.md)) |
-| `workdesk` | full-screen dashboard over all of the above except `repository` |
+| `workdesk` | full-screen dashboard over all of the above |
 
 ## Setup
 
@@ -41,7 +41,11 @@ findings report -f html                   # into the report/ folder
 ## project
 
 `project new NAME [-t target] [-d description]`, `project list`, `project use NAME`,
-`project path [NAME]`, `project info [NAME]`.
+`project path [NAME]`, `project info [NAME]`, `project archive [NAME]`, `project reopen NAME`.
+
+`project archive` packs the whole project folder (scope, log, findings database, evidence, report)
+into one dated file in `~/projects/.archive/` and marks the project closed. Nothing is deleted:
+the folder stays, the archive is the copy to hand over or store. `project reopen` removes the mark.
 
 Project folder: `recon/`, `scans/`, `evidence/`, `report/`, `scope.txt`, `notes.md`,
 `project.toml`, and later `findings.db` and `log.jsonl`.
@@ -76,11 +80,19 @@ is stored once; importing again only refreshes the date, and the status and note
 - `findings` (open findings), `findings list [text] [--status status] [-s severity] [-t target] [--all]`
 - `findings show ID`, `findings mark STATUS ID… [-n note]`, `findings note ID TEXT`,
   `findings severity SEVERITY ID…`
-- `findings summary`, `findings report [-f md|html] [-o file]`
+- `findings attach ID FILE…`, `findings summary`, `findings report [-f md|html] [-o file]`
 
 Severities: `critical`, `high`, `medium`, `low`, `info`. Statuses: `new`, `confirmed`,
 `false-positive`, `fixed`, `accepted`. The report leaves out false positives and fixed findings
 unless you add `--all`. To get a PDF, print the HTML report from a browser.
+
+After every import the targets are checked against the project's scope, and targets outside it are
+named in a warning. The findings are still imported; the warning is there to catch a scan run
+against the wrong host.
+
+`findings attach` ties evidence files (screenshots, saved output) to a finding. A file from outside
+the project is copied into `evidence/`. The reports link the files; the HTML report shows images
+and small text files inline.
 
 ## health
 
@@ -89,6 +101,11 @@ listening externally, failed services, packages waiting for an upgrade, SSH logi
 state of the `attackmon` sensor. `health -b` shows only warnings and problems, `--json` is for
 scripts, `--strict` returns exit code 1 if something is wrong. The tool only reads and does not
 need `sudo`.
+
+Each run also keeps the day's facts in `~/.local/state/workdesk/health/` (30 days) and ends with
+a `Since DATE` section: what is new and what is gone compared with the last earlier day. It tracks
+what listens to the outside, failed services, and warnings appearing or going away; changing
+numbers inside a warning are not reported.
 
 ## cheatsheet
 
@@ -109,23 +126,26 @@ tool when it calls it, so `cheatsheet add "NAME …" -d "what it does"` is all i
   running it; whatever is already typed on the line is used as the search. Enable it with the
   line `eval "$(cheatsheet zsh)"` in `~/.zshrc`. If `fzf` is installed the picker uses it;
   otherwise you type a number.
+- the same line also lets the dashboard hand a command to the shell: `Ctrl-p` on the cheat sheet
+  tab closes the dashboard and the command is on your prompt, ready to edit and run
 
 ## workdesk
 
-`workdesk` opens a full-screen terminal dashboard with five tabs. It reads and writes the same
+`workdesk` opens a full-screen terminal dashboard with six tabs. It reads and writes the same
 files as the commands, so the two can be mixed freely. It needs `uv`; the first run builds its
 environment.
 
 | Tab | What you can do |
 |---|---|
-| 1 Projects | `Enter` makes a project active, `n` creates one |
+| 1 Projects | `Enter` makes a project active, `n` creates one, `z` archives and closes it (or reopens a closed one) |
 | 2 Scope | `a` add, `x` exclude, `d` delete an entry, `c` check a target; the right pane is the `scope run` log |
-| 3 Findings | `c` confirmed, `p` false positive, `x` fixed, `k` accepted, `n` new; `[` `]` severity; `e` note; `i` import; `w` write the report; `f` filter; `/` search |
-| 4 Health | the machine overview; `r` refreshes |
-| 5 Cheat sheet | `/` search, `Enter` opens an entry (for a tool: your commands for it and its options; `a` saves a command, `f` full help), `y` copies the command, `a` add, `d` delete |
+| 3 Findings | `c` confirmed, `p` false positive, `x` fixed, `k` accepted, `n` new; `[` `]` severity; `e` note; `i` import (warns about targets outside the scope); `t` attach evidence; `w` write the report; `f` filter; `/` search |
+| 4 Health | the machine overview, starting with what changed since the last earlier day; `r` refreshes |
+| 5 Cheat sheet | start typing to search, `↑` `↓` move through the results while you type, `Esc` clears; `Enter` opens an entry (for a tool: your commands for it and its options; `a` saves a command, `f` full help); `+` add, `Del` delete, `Ctrl-y` copy, `Ctrl-p` put the command on the shell prompt |
+| 6 Tools | the `repository` catalog: `i` install, `u` upgrade, `U` upgrade everything, `d` remove, `f` filter, `/` search; every action shows the exact command and waits for `y` |
 
 The dashboard starts with the focus on the tab bar: `←` `→` choose a tab and the focus stays on the
 bar, `↓` goes into the tab, and `↑` on the first row returns to the bar. The keys in the table above
-work once you are inside a tab. `1`-`5` switch tabs from anywhere, `?` shows help, pressing `q`
+work once you are inside a tab. `1`-`6` switch tabs from anywhere, `?` shows help, pressing `q`
 twice quits. Scope and Findings always show the active project.
 Tests: `cd dashboard && uv run --frozen pytest`.

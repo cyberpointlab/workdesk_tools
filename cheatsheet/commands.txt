@@ -9,7 +9,7 @@ ls -lah  ## listing with hidden files and sizes
 cd -  ## back to the previous folder
 
 [System]
-workdesk  ## full-screen dashboard: projects, scope, findings, health, cheat sheet
+workdesk  ## full-screen dashboard: projects, scope, findings, health, cheat sheet, tools
 health  ## machine health overview on one screen
 health -b  ## warnings and problems only
 uname -r  ## which kernel is running now
@@ -27,6 +27,7 @@ cd ~/tooling_custom/attack_monitor && ./attackmon status  ## attack sensor statu
 
 [Project]
 project new client-a -t example.com  ## new project with folders, becomes active
+project archive  ## pack the active project into one dated file and mark it closed
 project list  ## all projects; the arrow marks the active one
 cd "$(project path)"  ## jump to the active project's folder
 
@@ -43,6 +44,7 @@ findings  ## open findings, most severe first
 findings show 3  ## one finding in full
 findings mark confirmed 3 -n "checked by hand"  ## change status, with a note
 findings mark false-positive 4 5  ## false positives
+findings attach 3 evidence/shot.png  ## attach a screenshot or saved output to a finding
 findings summary  ## counts by severity and status
 findings report -f html  ## report into the report/ folder
 

@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-for _tool in ("common", "project", "scope", "findings", "health", "cheatsheet"):
+for _tool in ("common", "project", "scope", "findings", "health", "cheatsheet", "repository/src"):
     sys.path.insert(0, str(ROOT / _tool))
 
 import cheatsheet as cs  # noqa: E402
@@ -18,6 +18,12 @@ import findings as fd  # noqa: E402
 import health as hl  # noqa: E402
 import project as pj  # noqa: E402
 import scope as sc  # noqa: E402
+from repository import actions as ra  # noqa: E402
+from repository import catalog as rc  # noqa: E402
+from repository import detect as rd  # noqa: E402
+from repository import system as rs  # noqa: E402
+from repository.tui import Confirm as PlanConfirm  # noqa: E402
+from repository.tui import Execution  # noqa: E402
 from rich.text import Text  # noqa: E402
 from textual import events, work  # noqa: E402
 from textual.app import App, ComposeResult  # noqa: E402
@@ -27,7 +33,17 @@ from textual.widgets import DataTable, Input, Label, Static, TabbedContent, TabP
 from workdesk import active_name, projects_dir  # noqa: E402
 
 GREEN, YELLOW, RED, GREY, TEXT, TEAL = "#69f0ae", "#ffd54f", "#ff5252", "#607d8b", "#cfd8dc", "#4db6ac"
-TABS = ("projects", "scope", "findings", "health", "cheatsheet")
+TABS = ("projects", "scope", "findings", "health", "cheatsheet", "tools")
+TOOL_FILTERS = ("all", "installed", "missing", "recommended", "upgradable")
+tools_runner = ra.run_async      # runs an install, upgrade or removal plan; replaced in tests
+
+
+def tools_snapshot() -> tuple[list, object]:
+    """Catalog rows with their install state, and the system snapshot they were built from."""
+    tools = rc.load()
+    snapshot = rs.take_snapshot(tools)
+    return rd.catalog_rows(tools, snapshot), snapshot
+
 SEVERITY_STYLE = {"critical": "bold #e040fb", "high": f"bold {RED}", "medium": YELLOW, "low": TEAL, "info": GREY}
 LEVEL_STYLE = {hl.OK: ("✓", GREEN), hl.INFO: ("·", GREY), hl.WARN: ("!", f"bold {YELLOW}"),
                hl.PROBLEM: ("✗", f"bold {RED}")}
@@ -36,13 +52,16 @@ QUIT_WINDOW = 2.0        # seconds within which the second q must follow the fir
 clock = time.monotonic   # replaced in tests
 STATUS_KEYS = {"n": "new", "c": "confirmed", "p": "false-positive", "x": "fixed", "k": "accepted"}
 KEYS = {
-    "projects": (("Enter", "make active"), ("n", "new project")),
+    "projects": (("Enter", "make active"), ("n", "new project"), ("z", "archive and close / reopen")),
     "scope": (("a", "add"), ("x", "exclude"), ("d", "delete entry"), ("c", "check a target")),
     "findings": (("f", "filter"), ("/", "search"), ("c", "confirmed"), ("p", "false positive"), ("x", "fixed"),
                  ("k", "accepted"), ("n", "new"), ("[ ]", "severity"), ("e", "note"), ("i", "import"),
-                 ("w", "write report")),
+                 ("t", "attach evidence"), ("w", "write report")),
     "health": (("r", "refresh"),),
-    "cheatsheet": (("/", "search"), ("Enter", "details"), ("y", "copy"), ("a", "add"), ("d", "delete")),
+    "cheatsheet": (("type", "search"), ("Esc", "clear"), ("Enter", "details"), ("+", "add"), ("Del", "delete"),
+                   ("Ctrl-y", "copy"), ("Ctrl-p", "to prompt")),
+    "tools": (("f", "filter"), ("/", "search"), ("i", "install"), ("u", "upgrade"), ("U", "upgrade all"),
+              ("d", "remove")),
 }
 HELP = f"""[b {GREEN}]WORKDESK[/]
 One screen over the workdesk tools. Everything here can also be done with the commands
@@ -50,7 +69,7 @@ One screen over the workdesk tools. Everything here can also be done with the co
 
 [b {GREEN}]EVERYWHERE[/]
   ← →  choose a tab on the top bar         ↓  go into the tab      ↑  on the first row: back to the bar
-  1-5  switch tab        Tab  move between panes      r  reload
+  1-6  switch tab        Tab  move between panes      r  reload
   ?    this help         q q  quit (press q twice, so a stray key does not close it)
 
 [b {GREEN}]TABS[/]
@@ -60,8 +79,16 @@ One screen over the workdesk tools. Everything here can also be done with the co
   [b]Findings[/]     Status keys: c confirmed, p false positive, x fixed, k accepted risk, n new.
                [ and ] lower and raise the severity. w writes the report (Markdown and HTML).
   [b]Health[/]       Machine overview. Read-only.
-  [b]Cheat sheet[/]  Enter opens an entry. For a tool: your saved commands for it and its options,
-               read from the tool itself. a saves a command for it, f shows the full help."""
+  [b]Cheat sheet[/]  Just start typing to search; ↑ ↓ move through the results while you type, Enter
+               opens the highlighted one, Esc clears the search. Because letters search here,
+               the actions use other keys: + add, Del delete, Ctrl-y copy, and q does not quit
+               from inside this tab (go up to the bar first).
+               Enter opens an entry. For a tool: your saved commands for it and its options,
+               read from the tool itself. a saves a command for it, f shows the full help.
+               Ctrl-p (p inside an entry) closes the dashboard and puts the command on your
+               shell prompt, ready to edit and run.
+  [b]Tools[/]        The repository catalog: i install, u upgrade, U upgrade everything, d remove.
+               Every action first shows the exact command and waits for y."""
 
 
 # ---------- small file helpers the tabs need ----------
@@ -123,6 +150,19 @@ class Table(DataTable):
             self.app.focus_menu()
         else:
             super().action_cursor_up()
+
+
+class Search(Input):
+    """The cheat sheet search field. Arrows move through the list and the action keys keep working,
+    so there is no need to leave the field while searching."""
+
+    async def _on_key(self, event: events.Key) -> None:
+        key = "+" if event.character == "+" else event.key
+        if key in ("up", "down", "pageup", "pagedown", "+", "ctrl+y", "ctrl+p") and self.app.search_key(key):
+            event.stop()
+            event.prevent_default()
+            return
+        await super()._on_key(event)
 
 
 class Pane(VerticalScroll):
@@ -224,7 +264,7 @@ class Details(ModalScreen[None]):
                 elif len(opts) > cs.OPTION_LIMIT:
                     t.append(f"  {len(opts) - cs.OPTION_LIMIT} more; f shows the full help\n", style=GREY)
         t.append("\n")
-        keys = [("y", "copy")] + ([("a", "add a command"), ("f", "options / full help"), ("↑ ↓", "scroll")]
+        keys = [("p", "to prompt"), ("y", "copy")] + ([("a", "add a command"), ("f", "options / full help"), ("↑ ↓", "scroll")]
                                   if self.is_tool else []) + [("Esc", "close")]
         for key, label in keys:
             t.append(f"{key} ", style=f"bold {GREEN}")
@@ -241,6 +281,8 @@ class Details(ModalScreen[None]):
         elif event.key == "y":
             self.app.copy_to_clipboard(self.entry.command)
             self.app.notify(f"Copied: {self.entry.command}")
+        elif event.key == "p":
+            self.app.exit(("prompt", self.entry.command + (" " if self.is_tool else "")))
         elif event.key == "f" and self.is_tool:
             self.full = not self.full
             self.query_one("#details-text", Static).update(self.text())
@@ -322,6 +364,7 @@ class Confirm(ModalScreen[bool]):
 
 class Workdesk(App[tuple | None]):
     TITLE = "workdesk"
+    ENABLE_COMMAND_PALETTE = False       # Ctrl-p is "to prompt" on the cheat sheet
     CSS = """
     Screen { background: #0b1016; layout: vertical; }
     #top { height: 1; background: #111a22; color: #b0bec5; padding: 0 1; }
@@ -355,6 +398,10 @@ class Workdesk(App[tuple | None]):
         self.health_data: dict | None = None
         self.quit_pressed_at = float("-inf")
         self.stay_in_content = False
+        self.tool_rows: list = []
+        self.snapshot = None
+        self.tools_filter = "all"
+        self.tools_text = ""
 
     # ── layout ────────────────────────────────────────────────────────────────
     def compose(self) -> ComposeResult:
@@ -374,13 +421,18 @@ class Workdesk(App[tuple | None]):
                 with Pane(id="health-view", classes="pane"):
                     yield Static("loading…", id="health-text")
             with TabPane("5 Cheat sheet", id="cheatsheet"):
-                yield Input(placeholder="search: type words, Enter to go to the list", id="cheat-search")
+                yield Search(placeholder="search: just start typing", id="cheat-search", select_on_focus=False)
                 yield Table(id="cheat-table", cursor_type="row", zebra_stripes=True)
+            with TabPane("6 Tools", id="tools"):
+                yield Table(id="tools-table", cursor_type="row", zebra_stripes=True)
         yield Static("", id="keys")
 
     def on_mount(self) -> None:
-        self.query_one("#projects-table", DataTable).add_columns("", "PROJECT", "TARGET", "OPENED", "OPEN FINDINGS",
-                                                                 "DESCRIPTION")
+        self.query_one("#projects-table", DataTable).add_columns("", "PROJECT", "TARGET", "OPENED", "CLOSED",
+                                                                 "OPEN FINDINGS", "DESCRIPTION")
+        self.query_one("#tools-table", DataTable).add_columns("", "TOOL", "SOURCE", "VERSION", "CATEGORY",
+                                                              "DESCRIPTION")
+        self.query_one("#tools-table", DataTable).border_title = "tools · reading what is installed…"
         self.query_one("#scope-rules", DataTable).add_columns("", "RULE")
         self.query_one("#scope-log", DataTable).add_columns("TIME", "RESULT", "COMMAND")
         self.query_one("#findings-table", DataTable).add_columns("ID", "SEVERITY", "STATUS", "TARGET", "TITLE")
@@ -389,6 +441,7 @@ class Workdesk(App[tuple | None]):
         self.query_one("#health-view").border_title = "machine health"
         self.reload()
         self.load_health()
+        self.load_tools()
         self.focus_menu()
         self.watch(self.screen, "focused", lambda _widget: self.draw_keys())
 
@@ -461,7 +514,7 @@ class Workdesk(App[tuple | None]):
     def draw_keys(self) -> None:
         t = Text()
         if self.on_menu:
-            keys = (("← →", "choose tab"), ("↓", "go into the tab"), ("1-5", "tabs"), ("?", "help"), ("q q", "quit"))
+            keys = (("← →", "choose tab"), ("↓", "go into the tab"), ("1-6", "tabs"), ("?", "help"), ("q q", "quit"))
         else:
             keys = (("↑", "back to menu"), *KEYS[self.tab], ("?", "help"), ("q q", "quit"))
         for key, label in keys:
@@ -477,6 +530,7 @@ class Workdesk(App[tuple | None]):
             rows.append((name, Text("▶" if is_active else "", style=f"bold {GREEN}"),
                          Text(name, style=f"bold {GREEN}" if is_active else TEXT),
                          Text(meta.get("target", ""), style=TEAL), Text(meta.get("opened", ""), style=GREY),
+                         Text(meta.get("closed", ""), style=YELLOW),
                          Text(open_count(projects_dir() / name), style=TEXT),
                          Text(meta.get("description", ""), style=GREY)))
         self._fill("#projects-table", rows, f"projects in {projects_dir()} · {len(rows)}"
@@ -541,11 +595,24 @@ class Workdesk(App[tuple | None]):
         t.append(f"seen {row['first_seen'][:10]} … {row['last_seen'][:10]}\n", style=GREY)
         if row["note"]:
             t.append(f"note: {row['note']}\n", style=YELLOW)
+        files = self.finding_files(row["id"])
+        if files:
+            t.append("attached: " + ", ".join(files) + "\n", style=TEAL)
         if row["description"]:
             t.append(f"\n{row['description']}\n", style=TEXT)
         if row["evidence"]:
             t.append(f"\n{row['evidence']}\n", style=TEAL)
         view.update(t)
+
+    def finding_files(self, finding_id: int) -> list[str]:
+        folder = self.folder()
+        if folder is None or not (folder / "findings.db").exists():
+            return []
+        db = fd.open_db(folder / "findings.db")
+        try:
+            return fd.attachments(db).get(finding_id, [])
+        finally:
+            db.close()
 
     def cheat_rows(self) -> list:
         words = self.query_one("#cheat-search", Input).value.split()
@@ -566,7 +633,20 @@ class Workdesk(App[tuple | None]):
 
     def show_health(self, data: dict) -> None:
         self.health_data = data
+        diff = hl.changes(data)
+        hl.record(data)
         t = Text()
+        if diff is not None:
+            since, new, gone = diff
+            t.append(f"\nSince {since}\n", style=f"bold {TEXT}")
+            for text in new:
+                t.append("  + ", style=f"bold {YELLOW}")
+                t.append(f"new: {text}\n", style=TEXT)
+            for text in gone:
+                t.append("  - ", style=GREEN)
+                t.append(f"gone: {text}\n", style=TEXT)
+            if not new and not gone:
+                t.append("  · no changes\n", style=GREY)
         for title, items in data.items():
             t.append(f"\n{title}\n", style=f"bold {TEXT}")
             for level, text in items:
@@ -576,6 +656,86 @@ class Workdesk(App[tuple | None]):
         t.append(f"\nchecked {dt.datetime.now():%H:%M:%S} · r to refresh\n", style=GREY)
         self.query_one("#health-text", Static).update(t)
         self.draw_top()
+
+    # ── tools (the repository catalog) ────────────────────────────────────────
+    @work(thread=True, exclusive=True, group="tools")
+    def load_tools(self) -> None:
+        rows, snapshot = tools_snapshot()
+        self.call_from_thread(self.show_tools, rows, snapshot)
+
+    def show_tools(self, rows: list, snapshot) -> None:
+        self.tool_rows, self.snapshot = rows, snapshot
+        self.draw_tools()
+        self.load_cheatsheet()                 # its tool list follows what is installed
+
+    def draw_tools(self) -> None:
+        shown = rd.filter_rows(self.tool_rows, self.tools_text, self.tools_filter)
+        rows = []
+        for r in shown:
+            if r.protected and r.installed:
+                mark = Text("■", style=RED)
+            elif r.installed:
+                mark = Text("●", style=f"bold {GREEN}")
+            elif r.tool and r.tool.recommended:
+                mark = Text("★", style=f"bold {YELLOW}")
+            else:
+                mark = Text("○", style=GREY)
+            source = Text(r.source, style=TEAL) if r.installed else Text(r.tool.method if r.tool else "", style=GREY)
+            version = Text(f"↑ {r.newer}"[:16], style=YELLOW) if r.newer else Text(r.version[:16] or "-", style=GREY)
+            rows.append((r.key, mark, Text(r.name, style=f"bold {TEXT}" if r.installed else GREY), source, version,
+                         Text(r.category[:22], style=GREY),
+                         Text(r.description[:80], style=TEXT if r.installed else GREY)))
+        installed = sum(r.installed for r in shown)
+        self._fill("#tools-table", rows, f"tools · {len(rows)} · installed {installed} · filter: {self.tools_filter}"
+                   + (f" · search: {self.tools_text}" if self.tools_text else ""))
+
+    def confirm_plan(self, plan) -> None:
+        def after(yes: bool | None) -> None:
+            if yes and plan.allowed:
+                self.push_screen(Execution(plan, tools_runner), lambda _code: self.load_tools())
+
+        self.push_screen(PlanConfirm(plan), after)
+
+    @work(thread=True, exclusive=True, group="plan")
+    def plan_removal(self, row) -> None:
+        plan = ra.remove_plan(row, self.snapshot)          # the apt simulation takes about a second
+        self.call_from_thread(self.confirm_plan, plan)
+
+    def keys_tools(self, key: str) -> None:
+        if key == "f":
+            self.tools_filter = TOOL_FILTERS[(TOOL_FILTERS.index(self.tools_filter) + 1) % len(TOOL_FILTERS)]
+            self.draw_tools()
+            return
+        if key == "/":
+            def done(values: dict | None) -> None:
+                if values is not None:
+                    self.tools_text = values["text"]
+                    self.draw_tools()
+
+            self.push_screen(Form("Search tools", [("text", "Text in name, description, category or package "
+                                                    "(empty = all)", self.tools_text)]), done)
+            return
+        if self.snapshot is None:
+            return
+        if key == "U":
+            self.confirm_plan(ra.upgrade_all_plan(self.tool_rows, self.snapshot))
+            return
+        selected = self.selected("#tools-table")
+        row = next((r for r in self.tool_rows if r.key == selected), None)
+        if row is None:
+            return
+        if key == "i":
+            if row.installed:
+                self.notify(f"{row.name} is already installed ({row.source}).")
+            elif row.tool is not None:
+                self.confirm_plan(ra.install_plan(row.tool))
+        elif key == "u":
+            if row.installed:
+                self.confirm_plan(ra.upgrade_plan(row, self.snapshot))
+            else:
+                self.notify(f"{row.name} is not installed; i installs it.")
+        elif key == "d":
+            self.plan_removal(row)
 
     # ── events ────────────────────────────────────────────────────────────────
     @property
@@ -588,7 +748,7 @@ class Workdesk(App[tuple | None]):
 
     def focus_content(self) -> None:
         target = {"projects": "#projects-table", "scope": "#scope-rules", "findings": "#findings-table",
-                  "health": "#health-view", "cheatsheet": "#cheat-table"}[self.tab]
+                  "health": "#health-view", "cheatsheet": "#cheat-table", "tools": "#tools-table"}[self.tab]
         self.query_one(target).focus()
 
     def go(self, tab: str) -> None:
@@ -616,9 +776,7 @@ class Workdesk(App[tuple | None]):
         if event.data_table.id == "projects-table" and key:
             self.set_active(key)
         elif event.data_table.id == "cheat-table" and key:
-            entry = next((e for e in cs.load() if str(e.number) == key), None)
-            if entry:
-                self.push_screen(Details(entry))
+            self.open_cheat_entry()
 
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id == "cheat-search":
@@ -626,7 +784,25 @@ class Workdesk(App[tuple | None]):
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input.id == "cheat-search":
-            self.query_one("#cheat-table", DataTable).focus()
+            self.open_cheat_entry()
+
+    def open_cheat_entry(self) -> None:
+        number = self.selected("#cheat-table")
+        entry = next((e for e in cs.load() if str(e.number) == number), None)
+        if entry:
+            self.push_screen(Details(entry))
+
+    def search_key(self, key: str) -> bool:
+        """Keys pressed in the search field that act on the list below it. True if handled."""
+        table = self.query_one("#cheat-table", DataTable)
+        if key == "up" and table.cursor_row <= 0:
+            self.focus_menu()
+        elif key in ("up", "down", "pageup", "pagedown"):
+            {"up": table.action_cursor_up, "down": table.action_cursor_down,
+             "pageup": table.action_page_up, "pagedown": table.action_page_down}[key]()
+        else:
+            self.keys_cheatsheet(key)
+        return True
 
     def on_key(self, event: events.Key) -> None:
         if len(self.screen_stack) > 1:
@@ -637,7 +813,25 @@ class Workdesk(App[tuple | None]):
                 self.query_one("#cheat-table", DataTable).focus()
             return
         key = event.character if event.character and event.character.isprintable() else event.key
-        if key in "12345" and len(key) == 1:
+        if self.tab == "cheatsheet" and not self.on_menu:
+            # inside the cheat sheet, typing searches: letters go straight to the search field
+            search = self.query_one("#cheat-search", Input)
+            if len(key) == 1 and (key.isalpha() or key in "/-_."):
+                search.focus()
+                if key != "/":
+                    search.value += key
+                    search.cursor_position = len(search.value)
+                event.stop()
+                return
+            if key == "backspace" and search.value:
+                search.value = search.value[:-1]
+                event.stop()
+                return
+            if key == "escape" and search.value:
+                search.value = ""
+                event.stop()
+                return
+        if key in "123456" and len(key) == 1:
             self.go(TABS[int(key) - 1])
         elif key == "q":
             now = clock()
@@ -651,6 +845,7 @@ class Workdesk(App[tuple | None]):
         elif key == "r":
             self.reload()
             self.load_health()
+            self.load_tools()
             self.notify("Reloaded.", title="workdesk")
         elif self.on_menu:
             if key in ("down", "enter"):
@@ -692,6 +887,24 @@ class Workdesk(App[tuple | None]):
             self.push_screen(Form("New project", [("name", "Name (letters, digits, . - _)", ""),
                                                   ("target", "Main target: domain or IP (optional)", ""),
                                                   ("description", "Description (optional)", "")]), done)
+        elif key == "z" and name:
+            folder = projects_dir() / name
+            if pj.read_meta(folder).get("closed"):
+                pj.reopen(name)
+                self.reload()
+                self.notify(f"Reopened: {name}")
+                return
+
+            def done(yes: bool | None) -> None:
+                if not yes:
+                    return
+                target = pj.archive(name)
+                os.environ.pop("PROJECT", None)
+                self.reload()
+                self.notify(f"Archived to {target}. The project is marked closed; its folder is unchanged.", timeout=10)
+
+            self.push_screen(Confirm(f"Archive {name}?\n\nPacks the whole folder into one dated file in "
+                                     f"{pj.archive_dir()} and marks the project closed. Nothing is deleted."), done)
 
     # ── scope ─────────────────────────────────────────────────────────────────
     def keys_scope(self, key: str) -> None:
@@ -795,19 +1008,23 @@ class Workdesk(App[tuple | None]):
                 self.load_findings()
                 self.load_projects()
                 self.notify(f"{file.name}: {tool}, {new} new, {known} already known")
+                warning = fd.scope_warning(items, folder)
+                if warning:
+                    self.notify(warning, title="scope", severity="warning", timeout=15)
 
             self.push_screen(Form("Import tool output", [("file", f"File (relative to {folder}): nuclei, httpx, "
                                                           "nikto JSON or nmap XML", "scans/")]), done)
         elif key == "w":
+            date = dt.date.today().isoformat()
+            (folder / "report").mkdir(exist_ok=True)
             db = fd.open_db(folder / "findings.db")
             try:
                 rows = fd.search(db, include_closed=False)
+                for ext in ("md", "html"):
+                    output = folder / "report" / f"findings-{date}.{ext}"
+                    output.write_text(fd.write_report(db, rows, folder, ext, date, output))
             finally:
                 db.close()
-            date = dt.date.today().isoformat()
-            (folder / "report").mkdir(exist_ok=True)
-            for ext, make in (("md", fd.report_md), ("html", fd.report_html)):
-                (folder / "report" / f"findings-{date}.{ext}").write_text(make(rows, folder.name, date))
             self.notify(f"Report with {len(rows)} findings written to {folder / 'report'} (md and html)", timeout=8)
         elif row is None:
             return
@@ -817,6 +1034,25 @@ class Workdesk(App[tuple | None]):
             i = fd.SEVERITIES.index(row["severity"]) + (1 if key == "[" else -1)
             if 0 <= i < len(fd.SEVERITIES):
                 self._update_finding(finding_id, "severity", fd.SEVERITIES[i])
+        elif key == "t":
+            def done(values: dict | None) -> None:
+                name = (values or {}).get("file", "").strip()
+                if not name:
+                    return
+                db = fd.open_db(folder / "findings.db")
+                try:
+                    stored = fd.attach(db, folder, int(finding_id), name)
+                except ValueError as e:
+                    self.notify(str(e), severity="error", timeout=8)
+                    return
+                finally:
+                    db.close()
+                self.draw_finding()
+                self.notify(f"Attached to finding {finding_id}: {stored}")
+
+            self.push_screen(Form(f"Attach evidence to finding {finding_id}",
+                                  [("file", f"File (relative to {folder}, or a full path; copied into evidence/)",
+                                    "evidence/")]), done)
         elif key == "e":
             def done(values: dict | None) -> None:
                 if values is not None:
@@ -832,9 +1068,7 @@ class Workdesk(App[tuple | None]):
     def keys_cheatsheet(self, key: str) -> None:
         number = self.selected("#cheat-table")
         entry = next((e for e in cs.load() if str(e.number) == number), None)
-        if key == "/":
-            self.query_one("#cheat-search", Input).focus()
-        elif key == "a":
+        if key == "+":
             def done(values: dict | None) -> None:
                 if values and values["command"]:
                     cs.add(values["command"], values["description"], values["category"] or cs.DEFAULT_CATEGORY)
@@ -845,10 +1079,12 @@ class Workdesk(App[tuple | None]):
                                                     ("category", "Category", entry.category if entry else "")]), done)
         elif entry is None:
             return
-        elif key == "y":
+        elif key == "ctrl+p":
+            self.exit(("prompt", entry.command))
+        elif key == "ctrl+y":
             self.copy_to_clipboard(entry.command)
             self.notify(f"Copied: {entry.command}")
-        elif key == "d":
+        elif key == "delete":
             if entry.line < 0:
                 self.notify(f"{entry.command} comes from the repository catalog; it disappears when the tool "
                             "is uninstalled.", severity="warning", timeout=6)
@@ -862,13 +1098,30 @@ class Workdesk(App[tuple | None]):
             self.push_screen(Confirm(f"Delete this command from the cheat sheet?\n\n{entry.command}"), done)
 
 
+def hand_over(command: str) -> None:
+    """Give a command chosen in the dashboard to the shell.
+
+    The zsh function from `cheatsheet zsh` sets WORKDESK_PROMPT_FILE and puts what is written there on
+    the next prompt. Without it the command is only printed.
+    """
+    target = os.environ.get("WORKDESK_PROMPT_FILE")
+    if target:
+        Path(target).write_text(command)
+        return
+    print(command)
+    print('workdesk: to get this on your prompt instead, add to ~/.zshrc:  eval "$(cheatsheet zsh)"',
+          file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] in ("-h", "--help"):
         print("workdesk: full-screen dashboard over project, scope, findings, health and cheatsheet.\n"
-              "Run it without arguments. Keys: 1-5 tabs, ? help, q twice to quit.")
+              "Run it without arguments. Keys: 1-6 tabs, ? help, q twice to quit.")
         return 0
-    Workdesk().run()
+    result = Workdesk().run()
+    if result and result[0] == "prompt":
+        hand_over(result[1])
     return 0
 
 

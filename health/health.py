@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import os
 import platform
@@ -141,7 +142,7 @@ def attackmon(output: str) -> list:
         return [(INFO, "attackmon is not available")]
     # attackmon prints Croatian: keep the first line (up to its table header) and look for
     # its "sensor is down" phrase
-    first = " ".join(output.split("ZEM")[0].split("OZBILJ")[0].split())
+    first = " ".join(output.split("ZEM")[0].split("OZBI")[0].split())
     down = "ne radi" in first or "not running" in first
     return [(PROBLEM if down else OK, first[:150])]
 
@@ -168,6 +169,59 @@ def collect() -> dict[str, list]:
     return res
 
 
+# ---------- history: what changed since an earlier day ----------
+
+KEEP_DAYS = 30
+
+
+def state_dir() -> Path:
+    return Path(os.environ.get("WORKDESK_STATE") or Path.home() / ".local" / "state" / "workdesk") / "health"
+
+
+def facts(data: dict[str, list]) -> list[str]:
+    """The lines worth comparing between days: what listens to the outside, and every warning and problem.
+
+    Numbers in warnings are blanked, so "2 packages waiting" turning into "3 packages" is not a change,
+    while a warning appearing or going away is.
+    """
+    out = []
+    for title, items in data.items():
+        for level, text in items:
+            if title == "Network" and level == INFO and not text.startswith("local only"):
+                out.append(f"{title}: {text}")
+            elif title == "Services" and level == PROBLEM:
+                out.append(f"{title}: {text}")
+            elif level in (WARN, PROBLEM):
+                out.append(f"{title}: " + re.sub(r"\d+(?:[.,]\d+)*", "#", text.split(":")[0]))
+    return sorted(set(out))
+
+
+def record(data: dict[str, list], today: str = "") -> Path:
+    """Keep today's facts (one file per day, the last run of the day wins)."""
+    today = today or dt.date.today().isoformat()
+    folder = state_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    file = folder / f"{today}.json"
+    file.write_text(json.dumps({"date": today, "facts": facts(data)}, ensure_ascii=False, indent=1) + "\n")
+    for old in sorted(folder.glob("*.json"))[:-KEEP_DAYS]:
+        old.unlink()
+    return file
+
+
+def changes(data: dict[str, list], today: str = "") -> tuple[str, list[str], list[str]] | None:
+    """(date compared with, new facts, facts that are gone) against the latest earlier day; None if there is none."""
+    today = today or dt.date.today().isoformat()
+    earlier = [f for f in sorted(state_dir().glob("*.json")) if f.stem < today]
+    if not earlier:
+        return None
+    try:
+        before = set(json.loads(earlier[-1].read_text())["facts"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    now = set(facts(data))
+    return earlier[-1].stem, sorted(now - before), sorted(before - now)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="health", description="Machine health overview. Read-only.")
     p.add_argument("--json", action="store_true", help="machine-readable output")
@@ -175,6 +229,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--strict", action="store_true", help="exit code 1 if there is a problem or a warning")
     a = p.parse_args(argv)
     res = collect()
+    diff = changes(res)
+    record(res)
     everything = [x for items in res.values() for x in items]
     problems = sum(level == PROBLEM for level, _ in everything)
     warnings = sum(level == WARN for level, _ in everything)
@@ -195,6 +251,15 @@ def main(argv: list[str] | None = None) -> int:
             for level, text in items:
                 mark, code = _MARK[level]
                 print(f"  {colour(mark, code)} {text}")
+        if diff is not None:
+            since, new, gone = diff
+            print(colour(f"\nSince {since}", "1"))
+            for text in new:
+                print(f"  {colour('+', '1;33')} new: {text}")
+            for text in gone:
+                print(f"  {colour('-', '32')} gone: {text}")
+            if not new and not gone:
+                print(f"  {colour('·', '90')} no changes")
     return 1 if a.strict and (problems or warnings) else 0
 
 

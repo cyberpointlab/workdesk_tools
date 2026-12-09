@@ -48,3 +48,26 @@ def test_variable_takes_precedence(base, monkeypatch):
     monkeypatch.setenv("PROJECT", "b")
     assert project.project_dir().name == "b"
 
+
+
+def test_archive_and_reopen(base, capsys):
+    import tarfile
+    project.create("client-a", "example.com")
+    project.activate("client-a")
+    (base / "client-a" / "scans" / "out.json").write_text("{}")
+    target = project.archive("", today="2026-12-09")
+    assert target == base / ".archive" / "client-a-2026-12-09.tar.gz"
+    with tarfile.open(target) as tar:
+        names = tar.getnames()
+        packed = tar.extractfile("client-a/project.toml").read().decode()
+    assert "client-a/scans/out.json" in names and 'closed = "2026-12-09"' in packed
+    meta = project.read_meta(base / "client-a")
+    assert meta["closed"] == "2026-12-09" and meta["target"] == "example.com"
+    assert project.active_name() == "" and (base / "client-a" / "scans" / "out.json").exists()
+    assert [n for n, _ in project.projects()] == ["client-a"]        # the archive folder is not a project
+    project.main(["list"])
+    assert "closed 2026-12-09" in capsys.readouterr().out
+    project.main(["reopen", "client-a"])
+    assert "closed" not in project.read_meta(base / "client-a")
+    with pytest.raises(SystemExit):
+        project.archive("missing")

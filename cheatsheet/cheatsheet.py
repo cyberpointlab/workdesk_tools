@@ -26,6 +26,15 @@ _cheatsheet_pick() {
 }
 zle -N _cheatsheet_pick
 bindkey '^Xs' _cheatsheet_pick
+
+# workdesk: a command sent "to prompt" from the dashboard lands on the next command line (it is not run)
+workdesk() {
+  local f
+  f=$(mktemp) || return
+  WORKDESK_PROMPT_FILE=$f command workdesk "$@"
+  [[ -s $f ]] && print -z -- "$(<$f)"
+  rm -f -- "$f"
+}
 '''
 
 

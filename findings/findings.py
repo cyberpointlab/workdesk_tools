@@ -7,12 +7,16 @@ import datetime as dt
 import hashlib
 import html
 import json
+import os
+import shutil
 import sqlite3
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scope"))
+import scope as scope_tool  # noqa: E402
 from workdesk import colour, plural, project_dir  # noqa: E402
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
@@ -149,11 +153,80 @@ def read(text: str, tool: str = "") -> tuple[str, list[dict]]:
 
 # ---------- database ----------
 
+ATTACHMENTS = """CREATE TABLE IF NOT EXISTS attachment (
+  id INTEGER PRIMARY KEY, finding_id INTEGER NOT NULL, path TEXT NOT NULL, UNIQUE (finding_id, path))"""
+IMAGE_TYPES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
+TEXT_TYPES = (".txt", ".log", ".json", ".jsonl", ".xml", ".csv", ".md", ".http", ".out")
+INLINE_LIMIT = 20_000        # bytes of a text attachment shown inside the HTML report
+
+
 def open_db(path: Path | str) -> sqlite3.Connection:
     db = sqlite3.connect(path)
     db.row_factory = sqlite3.Row
     db.execute(SCHEMA)
+    db.execute(ATTACHMENTS)
     return db
+
+
+def out_of_scope(findings: list[dict], folder: Path) -> list[str] | None:
+    """Targets among the findings that the project's scope does not cover.
+
+    None means there is nothing to check against: the scope is empty or unreadable.
+    """
+    try:
+        rules = scope_tool.parse((folder / "scope.txt").read_text())
+    except (OSError, ValueError):
+        return None
+    if rules.empty:
+        return None
+    return sorted({f["target"] for f in findings if not scope_tool.check(f["target"], rules)[0]})
+
+
+def scope_warning(findings: list[dict], folder: Path) -> str:
+    """One line to show after an import, or an empty string when every target is in scope."""
+    outside = out_of_scope(findings, folder)
+    if outside is None:
+        return "scope not checked: the project's scope is empty" if findings else ""
+    if not outside:
+        return ""
+    shown = ", ".join(outside[:5]) + (f" and {len(outside) - 5} more" if len(outside) > 5 else "")
+    return f"{plural(len(outside), 'target')} OUTSIDE THE SCOPE: {shown}"
+
+
+def attach(db: sqlite3.Connection, folder: Path, finding_id: int, file: Path | str) -> str:
+    """Attach a file to a finding as evidence. Files from outside the project are copied into evidence/.
+
+    Returns the path stored, relative to the project folder.
+    """
+    if not db.execute("SELECT 1 FROM finding WHERE id=?", (finding_id,)).fetchone():
+        raise ValueError(f"finding {finding_id} does not exist")
+    source = Path(file).expanduser()
+    if not source.is_absolute():
+        source = (Path.cwd() / source) if (Path.cwd() / source).is_file() else folder / source
+    if not source.is_file():
+        raise ValueError(f"{file}: no such file")
+    source, root = source.resolve(), folder.resolve()
+    if root in source.parents:
+        stored = source
+    else:
+        (root / "evidence").mkdir(exist_ok=True)
+        stored = root / "evidence" / source.name
+        if stored.exists() and stored.read_bytes() != source.read_bytes():
+            stored = root / "evidence" / f"finding{finding_id}-{source.name}"
+        if not stored.exists():
+            shutil.copy2(source, stored)
+    relative = stored.relative_to(root).as_posix()
+    db.execute("INSERT OR IGNORE INTO attachment (finding_id, path) VALUES (?, ?)", (finding_id, relative))
+    db.commit()
+    return relative
+
+
+def attachments(db: sqlite3.Connection) -> dict[int, list[str]]:
+    """Attached files per finding id, as paths relative to the project folder."""
+    result: dict[int, list[str]] = {}
+    for row in db.execute("SELECT finding_id, path FROM attachment ORDER BY id"):
+        result.setdefault(row["finding_id"], []).append(row["path"])
+    return result
 
 
 def key(f: dict) -> str:
@@ -201,7 +274,9 @@ def search(db, status="", severity="", target="", text="", include_closed=True) 
 
 # ---------- report ----------
 
-def report_md(rows: list, project: str, date: str) -> str:
+def report_md(rows: list, project: str, date: str, attached: dict | None = None, base: str = "..") -> str:
+    """attached: files per finding id; base: path from the report file to the project folder."""
+    attached = attached or {}
     t = [f"# Findings report: {project}", "", f"Date: {date}  ", f"Number of findings: {len(rows)}", "",
          "## Summary", "", "| Severity | Count |", "|---|---|"]
     t += [f"| {_SEVERITY_LABEL[x]} | {sum(r['severity'] == x for r in rows)} |" for x in SEVERITIES]
@@ -217,10 +292,28 @@ def report_md(rows: list, project: str, date: str) -> str:
             t += ["```", r["evidence"], "```", ""]
         if r["note"]:
             t += [f"**Note:** {r['note']}", ""]
+        for path in attached.get(r["id"], []):
+            link = f"{base}/{path}".replace(" ", "%20")
+            name = Path(path).name
+            t += [f"![{name}]({link})" if path.lower().endswith(IMAGE_TYPES) else f"Evidence: [{name}]({link})", ""]
     return "\n".join(t).rstrip() + "\n"
 
 
-def report_html(rows: list, project: str, date: str) -> str:
+def _attachment_html(path: str, base: str, folder: Path | None) -> str:
+    e = html.escape
+    link, name = e(f"{base}/{path}".replace(" ", "%20"), quote=True), e(Path(path).name)
+    if path.lower().endswith(IMAGE_TYPES):
+        return f"<figure><a href='{link}'><img src='{link}' alt='{name}'></a><figcaption>{name}</figcaption></figure>"
+    file = folder / path if folder else None
+    if file and path.lower().endswith(TEXT_TYPES) and file.is_file() and file.stat().st_size <= INLINE_LIMIT:
+        return f"<p class=f><a href='{link}'>{name}</a></p><pre>{e(file.read_text(errors='replace'))}</pre>"
+    return f"<p class=f>Evidence: <a href='{link}'>{name}</a></p>"
+
+
+def report_html(rows: list, project: str, date: str, attached: dict | None = None, base: str = "..",
+                folder: Path | None = None) -> str:
+    """attached and base as in report_md; folder lets small text attachments be shown inline."""
+    attached = attached or {}
     e = html.escape
     colours = {"critical": "#7b1fa2", "high": "#c62828", "medium": "#ef6c00", "low": "#1565c0", "info": "#607d8b"}
     d = ["<!DOCTYPE html><html lang=en><meta charset=utf-8>", f"<title>Findings: {e(project)}</title>",
@@ -228,7 +321,9 @@ def report_html(rows: list, project: str, date: str) -> str:
          "h2{border-bottom:1px solid #ccc}article{border-left:5px solid #999;padding:.2em 1em;margin:1.2em 0;"
          "break-inside:avoid}pre{background:#f4f4f4;padding:.7em;white-space:pre-wrap;word-break:break-all}"
          "table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.3em .8em}"
-         ".t{color:#fff;padding:.1em .6em;border-radius:3px;font-size:.85em}</style>",
+         ".t{color:#fff;padding:.1em .6em;border-radius:3px;font-size:.85em}"
+         "figure{margin:1em 0}img{max-width:100%;border:1px solid #ccc}figcaption,.f{font-size:.85em;color:#555}"
+         "</style>",
          f"<h1>Findings report: {e(project)}</h1><p>Date: {e(date)} · Number of findings: {len(rows)}</p>",
          "<h2>Summary</h2><table><tr><th>Severity<th>Count"]
     d += [f"<tr><td>{_SEVERITY_LABEL[x]}<td>{sum(r['severity'] == x for r in rows)}" for x in SEVERITIES]
@@ -240,8 +335,19 @@ def report_html(rows: list, project: str, date: str) -> str:
                  f"(<code>{e(r['ref'])}</code>)</p>"
                  + (f"<p>{e(r['description']).replace(chr(10), '<br>')}</p>" if r["description"] else "")
                  + (f"<pre>{e(r['evidence'])}</pre>" if r["evidence"] else "")
-                 + (f"<p><b>Note:</b> {e(r['note'])}</p>" if r["note"] else "") + "</article>")
+                 + (f"<p><b>Note:</b> {e(r['note'])}</p>" if r["note"] else "")
+                 + "".join(_attachment_html(p, base, folder) for p in attached.get(r["id"], [])) + "</article>")
     return "\n".join(d) + "\n</html>\n"
+
+
+def write_report(db: sqlite3.Connection, rows: list, folder: Path, fmt: str, date: str,
+                 output: Path | None) -> str:
+    """Report text with evidence links that work from where the report file will be."""
+    base = os.path.relpath(folder, output.parent) if output else ".."
+    files = attachments(db)
+    if fmt == "html":
+        return report_html(rows, folder.name, date, files, base, folder)
+    return report_md(rows, folder.name, date, files, base)
 
 
 # ---------- command line ----------
@@ -283,6 +389,9 @@ def main(argv: list[str] | None = None) -> int:
             x.add_argument("-o", "--output", default="", help="file (default: report/findings-DATE)")
     x = sp.add_parser("show", help="one finding in full")
     x.add_argument("id", type=int)
+    x = sp.add_parser("attach", help="attach evidence files (screenshots, output) to a finding")
+    x.add_argument("id", type=int)
+    x.add_argument("files", nargs="+")
     x = sp.add_parser("mark", help="change status: " + ", ".join(STATUSES))
     x.add_argument("status", choices=STATUSES)
     x.add_argument("id", type=int, nargs="+")
@@ -309,6 +418,18 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             new, known = save(db, findings)
             print(f"{d}: {tool}, {new} new, {known} already known")
+            warning = scope_warning(findings, folder)
+            if warning:
+                print(colour(f"  ! {warning}", "1;33"))
+        return code
+    if a.command == "attach":
+        code = 0
+        for file in a.files:
+            try:
+                print(f"Attached to finding {a.id}: {attach(db, folder, a.id, file)}")
+            except ValueError as e:
+                print(f"findings: {e}", file=sys.stderr)
+                code = 1
         return code
     if a.command == "add":
         f = _f("manual", a.target, a.title, a.title, a.severity, a.description, a.evidence)
@@ -332,6 +453,9 @@ def main(argv: list[str] | None = None) -> int:
         for field in ("description", "evidence", "note"):
             if r[field]:
                 print(f"\n  {field}:\n    " + r[field].replace("\n", "\n    "))
+        files = attachments(db).get(r["id"], [])
+        if files:
+            print("\n  attached:\n    " + "\n    ".join(files))
     elif a.command in ("mark", "severity", "note"):
         ids = a.id if isinstance(a.id, list) else [a.id]
         unknown = [i for i in ids if not db.execute("SELECT 1 FROM finding WHERE id=?", (i,)).fetchone()]
@@ -359,11 +483,12 @@ def main(argv: list[str] | None = None) -> int:
     elif a.command == "report":
         rows = search(db, a.status, a.severity, a.target, a.text, a.all)
         date = dt.date.today().isoformat()
-        text = (report_html if a.format == "html" else report_md)(rows, folder.name, date)
-        if a.output == "-":
+        output = None if a.output == "-" else \
+            Path(a.output) if a.output else folder / "report" / f"findings-{date}.{a.format}"
+        text = write_report(db, rows, folder, a.format, date, output)
+        if output is None:
             sys.stdout.write(text)
             return 0
-        output = Path(a.output) if a.output else folder / "report" / f"findings-{date}.{a.format}"
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(text)
         print(f"Report with {plural(len(rows), 'finding')}: {output}")

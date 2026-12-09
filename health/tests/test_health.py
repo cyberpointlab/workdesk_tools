@@ -5,6 +5,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import health  # noqa: E402
 from health import INFO, OK, PROBLEM, WARN  # noqa: E402
 
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def state(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORKDESK_STATE", str(tmp_path / "state"))
+    return tmp_path / "state" / "health"
+
 OSR = 'NAME="Ubuntu"\nPRETTY_NAME="Ubuntu 26.04.1 LTS"\n'
 
 
@@ -64,3 +72,33 @@ def test_services_packages_ssh_attackmon():
 def test_full_overview_runs(capsys):
     assert health.main([]) == 0
     assert "HEALTH" in capsys.readouterr().out
+
+
+def test_history_reports_what_changed(state, capsys, monkeypatch):
+    monday = {"Network": [(INFO, "listening to the outside: 22/tcp  (0.0.0.0)"), (INFO, "local only: 53/udp, 40001/tcp")],
+              "Services": [(OK, "no failed services")],
+              "Packages": [(WARN, "2 packages waiting for upgrade: a, b")],
+              "System": [(OK, "memory 9 % of 15.6 GB")]}
+    tuesday = {"Network": [(INFO, "listening to the outside: 22/tcp  (0.0.0.0)"),
+                           (INFO, "listening to the outside: 8080/tcp  (0.0.0.0)"),
+                           (INFO, "local only: 53/udp, 49999/tcp")],
+               "Services": [(PROBLEM, "failed service: x.service")],
+               "Packages": [(WARN, "5 packages waiting for upgrade: a, b, c, d, e")],
+               "System": [(OK, "memory 40 % of 15.6 GB")]}
+    assert health.changes(monday, "2026-12-07") is None                      # nothing to compare with yet
+    health.record(monday, "2026-12-07")
+    assert health.changes(monday, "2026-12-07") is None                      # the same day does not count
+    since, new, gone = health.changes(tuesday, "2026-12-08")
+    assert since == "2026-12-07" and gone == []
+    assert new == ["Network: listening to the outside: 8080/tcp  (0.0.0.0)", "Services: failed service: x.service"]
+    health.record(tuesday, "2026-12-08")
+    since, new, gone = health.changes(monday, "2026-12-09")
+    assert since == "2026-12-08" and new == [] and len(gone) == 2            # port closed, service recovered
+    for day in range(1, 51):
+        health.record(monday, f"2020-01-{day:02d}")                          # old files are pruned first
+    kept = sorted(f.stem for f in state.glob("*.json"))
+    assert len(kept) == health.KEEP_DAYS and kept[-2:] == ["2026-12-07", "2026-12-08"]
+    monkeypatch.setattr(health, "collect", lambda: monday)                   # today, against 2026-12-08
+    assert health.main([]) == 0
+    out = capsys.readouterr().out
+    assert "Since 2026-12-08" in out and "- gone: Services: failed service: x.service" in out

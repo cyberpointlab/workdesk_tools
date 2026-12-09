@@ -85,3 +85,52 @@ def test_manual_finding_and_report(project, capsys):
     h = out.read_text()
     assert "Weak &lt;password&gt;" in h and "TLS 1.0" in h
     assert findings.main(["summary"]) == 0 and findings.main(["show", "2"]) == 0 and findings.main([]) == 0
+
+
+def test_import_warns_about_targets_outside_the_scope(project, capsys):
+    folder = project / "p"
+    one = {"tool": "t", "target": "https://example.com/x", "ref": "a"}
+    two = {"tool": "t", "target": "10.9.9.9", "ref": "b"}
+    assert findings.out_of_scope([one], folder) is None                 # no scope file
+    assert findings.main(["import", str(project / "n.jsonl")]) == 0
+    assert "scope not checked" in capsys.readouterr().out
+    (folder / "scope.txt").write_text("# nothing yet\n")
+    assert findings.out_of_scope([one], folder) is None                 # empty scope
+    (folder / "scope.txt").write_text("example.com\n10.0.0.0/24\n")
+    assert findings.out_of_scope([one, two], folder) == ["10.9.9.9"]
+    assert findings.scope_warning([one], folder) == ""
+    assert findings.main(["import", str(project / "n.jsonl"), str(project / "s.xml")]) == 0
+    out = capsys.readouterr().out
+    assert "OUTSIDE" not in out                                          # example.com and 10.0.0.1 are in scope
+    (folder / "scope.txt").write_text("other.example.net\n")
+    assert findings.main(["import", str(project / "s.xml")]) == 0
+    assert "1 target OUTSIDE THE SCOPE: 10.0.0.1" in capsys.readouterr().out
+
+
+def test_evidence_attachments_and_report(project, capsys):
+    folder = project / "p"
+    findings.main(["import", str(project / "n.jsonl")])
+    shot = project / "shot one.png"
+    shot.write_bytes(b"\x89PNG fake")
+    (folder / "evidence").mkdir()
+    (folder / "evidence" / "resp.txt").write_text("HTTP/1.1 200 <ok>\n")
+    assert findings.main(["attach", "1", str(shot), str(folder / "evidence" / "resp.txt")]) == 0
+    assert findings.main(["attach", "1", str(shot)]) == 0               # again: no duplicate
+    db = findings.open_db(folder / "findings.db")
+    assert findings.attachments(db) == {1: ["evidence/shot one.png", "evidence/resp.txt"]}
+    assert (folder / "evidence" / "shot one.png").read_bytes() == b"\x89PNG fake"
+    other = project / "elsewhere"
+    other.mkdir()
+    (other / "shot one.png").write_bytes(b"different")                  # same name, other content
+    assert findings.attach(db, folder, 2, other / "shot one.png") == "evidence/finding2-shot one.png"
+    assert findings.main(["attach", "99", str(shot)]) == 1 and findings.main(["attach", "1", "missing.png"]) == 1
+    capsys.readouterr()
+    findings.main(["show", "1"])
+    assert "evidence/resp.txt" in capsys.readouterr().out
+    assert findings.main(["report", "-f", "html", "--all"]) == 0 and findings.main(["report", "--all"]) == 0
+    page = next((folder / "report").glob("*.html")).read_text()
+    assert "<img src='../evidence/shot%20one.png'" in page and "HTTP/1.1 200 &lt;ok&gt;" in page
+    md = next((folder / "report").glob("*.md")).read_text()
+    assert "![shot one.png](../evidence/shot%20one.png)" in md and "Evidence: [resp.txt](../evidence/resp.txt)" in md
+    assert findings.main(["report", "--all", "-o", str(project / "out" / "r.md")]) == 0
+    assert "(../p/evidence/resp.txt)" in (project / "out" / "r.md").read_text()
