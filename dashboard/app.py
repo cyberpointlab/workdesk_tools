@@ -1109,7 +1109,8 @@ def hand_over(command: str) -> None:
         Path(target).write_text(command)
         return
     print(command)
-    print('workdesk: to get this on your prompt instead, add to ~/.zshrc:  eval "$(cheatsheet zsh)"',
+    print("workdesk: this terminal has not loaded the shell helper, so the command is only printed.\n"
+          "          Run this once here (new terminals load it by themselves):   source ~/.zshrc",
           file=sys.stderr)
 
 
