@@ -22,6 +22,7 @@ class Tool:
     recommended: bool = False        # from the "worth adding" list
     classic: bool = False            # snap --classic
     url: str = ""
+    inject: str = ""                 # pipx: extra packages the tool needs but does not declare
 
     @property
     def commands(self) -> tuple[str, ...]:

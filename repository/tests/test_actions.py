@@ -142,3 +142,15 @@ def test_newer_version_mark_and_upgrade_all(tools, snapshot):
     assert p.commands[1:] == [["pipx", "upgrade-all"], ["uv", "tool", "upgrade", "--all"]]
     snapshot.upgradable, snapshot.pipx, snapshot.uv = {}, {}, {}
     assert not upgrade_all_plan(catalog_rows(tools, snapshot), snapshot).allowed
+
+
+def test_pipx_inject_follows_the_install():
+    from repository.catalog import parse
+    tool = parse('''["Web".demo]
+description = "Needs a module it does not declare"
+method = "pipx"
+package = "demo"
+inject = "setuptools<81 six"
+''')[0]
+    assert install_plan(tool).commands == [["pipx", "install", "demo"],
+                                           ["pipx", "inject", "demo", "setuptools<81", "six"]]

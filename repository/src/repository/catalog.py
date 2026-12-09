@@ -8,7 +8,7 @@ from pathlib import Path
 from .model import METHODS, Tool
 
 _FIELDS = {"description", "method", "package", "bin", "note", "service", "protected", "recommended",
-           "classic", "url"}
+           "classic", "url", "inject"}
 
 
 class CatalogError(ValueError):
@@ -60,7 +60,8 @@ def parse(text: str) -> list[Tool]:
                 package=p.get("package", ""), bin=None if b is None else tuple(b),
                 note=p.get("note", ""), service=bool(p.get("service", False)),
                 protected=bool(p.get("protected", False)), recommended=bool(p.get("recommended", False)),
-                classic=bool(p.get("classic", False)), url=p.get("url", "")))
+                classic=bool(p.get("classic", False)), url=p.get("url", ""),
+                inject=str(p.get("inject", ""))))
     return tools
 
 

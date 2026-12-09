@@ -36,6 +36,9 @@ def install_plan(t: Tool) -> Plan:
                                  "install", "-y", "--no-install-recommends", *t.package.split()]))
     elif t.method == "pipx":
         p.commands.append(["pipx", "install", t.package])
+        if t.inject:
+            # pipx records injected packages, so they also survive `pipx upgrade` and `pipx reinstall`
+            p.commands.append(["pipx", "inject", t.package, *t.inject.split()])
     elif t.method == "uv":
         p.commands.append(["uv", "tool", "install", t.package])
     elif t.method == "go":

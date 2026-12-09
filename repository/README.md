@@ -81,7 +81,8 @@ recommended = true
 ```
 
 The other keys are `note` (a warning shown before installing), `service`, `protected`,
-`classic` (snap `--classic`) and `url`.
+`classic` (snap `--classic`), `url`, and `inject` (pipx only: extra packages a tool needs but does
+not declare; they are added right after the install and kept across upgrades).
 
 The `manual` method means the tool is not installed automatically; the interface shows a
 link to the instructions.

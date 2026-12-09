@@ -10,6 +10,7 @@
 # protected   = true          removal is not offered
 # recommended = true          from the "worth adding" list
 # classic     = true          snap --classic
+# inject      = "…"           pipx only: extra packages the tool needs but does not declare
 # url         = "…"           where the instructions are (for manual)
 
 # ───────────────────────────── Reconnaissance ─────────────────────────────
@@ -125,7 +126,8 @@ package = "libimage-exiftool-perl"
 description = "Shodan search from the command line: hosts, open ports and services seen from the internet"
 method = "pipx"
 package = "shodan"
-note = "Needs an API key once: shodan init YOUR_API_KEY. If it fails with 'No module named pkg_resources', run: pipx inject shodan 'setuptools<81'"
+inject = "setuptools<81"
+note = "Needs an API key once: shodan init YOUR_API_KEY"
 
 # ───────────────────────────── Web ─────────────────────────────
 ["Web".nuclei]
